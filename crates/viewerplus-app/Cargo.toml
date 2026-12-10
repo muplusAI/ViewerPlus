@@ -1,0 +1,25 @@
+[package]
+name = "viewerplus-app"
+description = "ViewerPlus (뷰어+) desktop image viewer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "viewerplus"
+path = "src/main.rs"
+
+[dependencies]
+viewerplus-core.workspace = true
+slint = { workspace = true, features = ["unstable-winit-030"] }
+rfd.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+
+[lints]
+workspace = true

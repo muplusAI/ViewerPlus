@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 ViewerPlus contributors
+
+// Spike UI for 뷰어+ / Viewer+.
+// Colours follow the confirmed mockup (시안/확정시안.html, dark theme).
+
+export global Theme {
+    out property <color> bg: #131417;
+    out property <color> canvas: #0f1012;
+    out property <color> bar: #202126;
+    out property <color> fg: #e7e8ec;
+    out property <color> muted: #8d919c;
+    out property <color> line: #2c2e34;
+    out property <color> accent: #f0a43a;
+    out property <color> accent-fg: #2a1a00;
+    out property <color> hover: #2a2c32;
+    out property <color> warn: #ff8a5c;
+    out property <color> close-hover: #c42b1c;
+}
+
+component BarButton inherits Rectangle {
+    in property <string> text;
+    in property <string> tooltip;
+    in property <bool> danger;
+    in property <length> button-width: 34px;
+    callback clicked;
+    width: button-width;
+    height: 28px;
+    border-radius: 5px;
+    background: ta.has-hover ? (danger ? Theme.close-hover : Theme.hover) : transparent;
+    accessible-role: button;
+    accessible-label: tooltip != "" ? tooltip : text;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        color: ta.has-hover && danger ? white : Theme.fg;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component ResizeEdge inherits TouchArea {
+    in property <int> direction;
+    callback start(int);
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+            root.start(root.direction);
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: file-name == "" ? "뷰어+" : file-name + " - 뷰어+";
+    no-frame: true;
+    background: Theme.bg;
+    min-width: 480px;
+    min-height: 320px;
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    default-font-size: 12.5px;
+    default-font-family: "Pretendard";
+    forward-focus: keys;
+
+    // Image currently uploaded (whole pyramid level or a crop of it).
+    in property <image> picture;
+    in property <length> pic-x;
+    in property <length> pic-y;
+    in property <length> pic-width;
+    in property <length> pic-height;
+    // Whole image rectangle, for the transparency checkerboard.
+    in property <length> img-x;
+    in property <length> img-y;
+    in property <length> img-width;
+    in property <length> img-height;
+    in property <bool> use-pixelated;
+    in property <image> checker;
+
+    in property <string> file-name;
+    in property <string> info-text;
+    in property <string> zoom-text;
+    in property <string> position-text;
+    in property <string> error-text;
+    in property <bool> has-image;
+    in property <bool> loading;
+    in property <bool> is-maximized;
+    in property <bool> mac-style;
+    in-out property <bool> toolbar-visible: true;
+
+    out property <length> canvas-width: canvas.width;
+    out property <length> canvas-height: canvas.height;
+
+    callback open-file();
+    callback zoom-fit();
+    callback zoom-actual();
+    callback zoom-by(float, length, length);
+    callback pan-by(length, length);
+    callback canvas-resized();
+    callback next-image();
+    callback previous-image();
+    callback toggle-fullscreen();
+    callback minimize-window();
+    callback toggle-maximize();
+    callback close-window();
+    callback start-resize(int);
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.control && (event.text == "o" || event.text == "O") {
+                root.open-file();
+                return accept;
+            }
+            if event.modifiers.control && event.text == "0" {
+                root.zoom-fit();
+                return accept;
+            }
+            if event.modifiers.control && event.text == "1" {
+                root.zoom-actual();
+                return accept;
+            }
+            if event.text == "+" || event.text == "=" {
+                root.zoom-by(1.25, canvas.width / 2, canvas.height / 2);
+                return accept;
+            }
+            if event.text == "-" {
+                root.zoom-by(0.8, canvas.width / 2, canvas.height / 2);
+                return accept;
+            }
+            if event.text == Key.RightArrow || event.text == Key.PageDown || event.text == " " {
+                root.next-image();
+                return accept;
+            }
+            if event.text == Key.LeftArrow || event.text == Key.PageUp || event.text == Key.Backspace {
+                root.previous-image();
+                return accept;
+            }
+            if event.text == Key.F11 {
+                root.toggle-fullscreen();
+                return accept;
+            }
+            if event.text == Key.Tab {
+                root.toolbar-visible = !root.toolbar-visible;
+                return accept;
+            }
+            if event.text == Key.Escape && !root.toolbar-visible {
+                root.toolbar-visible = true;
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // ---- Custom title bar merged with the toolbar ----
+            if root.toolbar-visible: Rectangle {
+                height: 40px;
+                background: Theme.bar;
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.line;
+                }
+
+                WindowMoveArea {
+                    TouchArea {
+                        double-clicked => { root.toggle-maximize(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: root.mac-style ? 8px : 10px;
+                    padding-right: 6px;
+                    spacing: 4px;
+                    alignment: space-between;
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        if root.mac-style: HorizontalLayout {
+                            spacing: 2px;
+                            BarButton { text: "✕"; tooltip: "닫기 / Close"; danger: true; button-width: 30px; y: 6px; clicked => { root.close-window(); } }
+                            BarButton { text: "—"; tooltip: "최소화 / Minimize"; button-width: 30px; y: 6px; clicked => { root.minimize-window(); } }
+                            BarButton { text: root.is-maximized ? "❐" : "☐"; tooltip: "최대화 / Maximize"; button-width: 30px; y: 6px; clicked => { root.toggle-maximize(); } }
+                        }
+                        // Brand
+                        HorizontalLayout {
+                            spacing: 8px;
+                            padding-left: 4px;
+                            padding-right: 10px;
+                            Rectangle {
+                                width: 20px;
+                                height: 20px;
+                                y: 10px;
+                                border-radius: 5px;
+                                background: Theme.accent;
+                                Text {
+                                    text: "V+";
+                                    color: Theme.accent-fg;
+                                    font-size: 10px;
+                                    font-weight: 800;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Text {
+                                text: "뷰어+";
+                                color: Theme.fg;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                        BarButton { text: "열기"; tooltip: "열기 (Ctrl+O) / Open"; button-width: 44px; y: 6px; clicked => { root.open-file(); } }
+                        BarButton { text: "‹"; tooltip: "이전 / Previous"; y: 6px; clicked => { root.previous-image(); } }
+                        BarButton { text: "›"; tooltip: "다음 / Next"; y: 6px; clicked => { root.next-image(); } }
+                    }
+
+                    // File name in the middle
+                    Text {
+                        text: root.file-name == "" ? "뷰어+" : root.file-name;
+                        color: Theme.fg;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 2px;
+                        alignment: end;
+                        BarButton { text: "맞춤"; tooltip: "화면 맞춤 (Ctrl+0) / Fit"; button-width: 44px; y: 6px; clicked => { root.zoom-fit(); } }
+                        BarButton { text: "1:1"; tooltip: "실제 크기 (Ctrl+1) / 100%"; button-width: 40px; y: 6px; clicked => { root.zoom-actual(); } }
+                        Rectangle {
+                            width: 64px;
+                            height: 24px;
+                            y: 8px;
+                            border-radius: 4px;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            Text {
+                                text: root.zoom-text == "" ? "—" : root.zoom-text;
+                                color: Theme.fg;
+                                font-family: "Consolas";
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Rectangle { width: 10px; }
+                        if !root.mac-style: HorizontalLayout {
+                            spacing: 0px;
+                            BarButton { text: "—"; tooltip: "최소화 / Minimize"; button-width: 44px; y: 6px; clicked => { root.minimize-window(); } }
+                            BarButton { text: root.is-maximized ? "❐" : "☐"; tooltip: root.is-maximized ? "이전 크기로 / Restore" : "최대화 / Maximize"; button-width: 44px; y: 6px; clicked => { root.toggle-maximize(); } }
+                            BarButton { text: "✕"; tooltip: "닫기 / Close"; danger: true; button-width: 44px; y: 6px; clicked => { root.close-window(); } }
+                        }
+                    }
+                }
+            }
+
+            // ---- Image canvas ----
+            canvas := Rectangle {
+                background: Theme.canvas;
+                clip: true;
+                changed width => { root.canvas-resized(); }
+                changed height => { root.canvas-resized(); }
+
+                if root.has-image: Image {
+                    x: max(root.img-x, 0px);
+                    y: max(root.img-y, 0px);
+                    width: min(root.img-x + root.img-width, canvas.width) - self.x;
+                    height: min(root.img-y + root.img-height, canvas.height) - self.y;
+                    source: root.checker;
+                    horizontal-tiling: repeat;
+                    vertical-tiling: repeat;
+                    image-fit: fill;
+                }
+
+                if root.has-image: Image {
+                    x: root.pic-x;
+                    y: root.pic-y;
+                    width: root.pic-width;
+                    height: root.pic-height;
+                    source: root.picture;
+                    image-fit: fill;
+                    image-rendering: root.use-pixelated ? pixelated : smooth;
+                    accessible-role: image;
+                    accessible-label: root.file-name;
+                }
+
+                property <length> last-x;
+                property <length> last-y;
+                drag := TouchArea {
+                    mouse-cursor: self.pressed ? MouseCursor.grabbing : (root.has-image ? MouseCursor.grab : MouseCursor.default);
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            canvas.last-x = self.mouse-x;
+                            canvas.last-y = self.mouse-y;
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            root.pan-by(self.mouse-x - canvas.last-x, self.mouse-y - canvas.last-y);
+                            canvas.last-x = self.mouse-x;
+                            canvas.last-y = self.mouse-y;
+                        }
+                    }
+                    double-clicked => { root.zoom-fit(); }
+                    scroll-event(e) => {
+                        if e.delta-y > 0 {
+                            root.zoom-by(1.25, self.mouse-x, self.mouse-y);
+                        } else if e.delta-y < 0 {
+                            root.zoom-by(0.8, self.mouse-x, self.mouse-y);
+                        }
+                        accept
+                    }
+                }
+
+                // Start screen / error / loading
+                if !root.has-image || root.error-text != "": VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Text {
+                        text: root.loading ? "여는 중… / Opening…" : (root.error-text != "" ? root.error-text : "이미지를 끌어다 놓거나 열기 (Ctrl+O)");
+                        color: root.error-text != "" ? Theme.warn : Theme.fg;
+                        font-size: 15px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    if !root.loading && root.error-text == "": Text {
+                        text: "Drop an image here or press Ctrl+O";
+                        color: Theme.muted;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                // In immersive mode, show the window buttons when hovering the top edge.
+                if !root.toolbar-visible: Rectangle {
+                    y: 0;
+                    height: 40px;
+                    hover := TouchArea {
+                        WindowMoveArea {
+                            visible: hover.has-hover;
+                            Rectangle {
+                                background: #000000a0;
+                                HorizontalLayout {
+                                    alignment: end;
+                                    padding-right: 6px;
+                                    spacing: 0px;
+                                    BarButton { text: "—"; button-width: 44px; y: 6px; clicked => { root.minimize-window(); } }
+                                    BarButton { text: root.is-maximized ? "❐" : "☐"; button-width: 44px; y: 6px; clicked => { root.toggle-maximize(); } }
+                                    BarButton { text: "✕"; danger: true; button-width: 44px; y: 6px; clicked => { root.close-window(); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- Status bar ----
+            if root.toolbar-visible: Rectangle {
+                height: 24px;
+                background: Theme.bar;
+                Rectangle { y: 0; height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text {
+                        text: root.info-text;
+                        color: Theme.muted;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.position-text;
+                        color: Theme.muted;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // ---- Resize edges for the frameless window ----
+        // Directions: 0 N, 1 S, 2 W, 3 E, 4 NW, 5 NE, 6 SW, 7 SE.
+        if !root.is-maximized: ResizeEdge { x: 8px; y: 0; width: parent.width - 16px; height: 4px; direction: 0; mouse-cursor: ns-resize; start(d) => { root.start-resize(d); } }
+        if !root.is-maximized: ResizeEdge { x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; direction: 1; mouse-cursor: ns-resize; start(d) => { root.start-resize(d); } }
+        if !root.is-maximized: ResizeEdge { x: 0; y: 8px; width: 4px; height: parent.height - 16px; direction: 2; mouse-cursor: ew-resize; start(d) => { root.start-resize(d); } }
+        if !root.is-maximized: ResizeEdge { x: parent.width - 4px; y: 8px; width: 4px; height: parent.height - 16px; direction: 3; mouse-cursor: ew-resize; start(d) => { root.start-resize(d); } }
+        if !root.is-maximized: ResizeEdge { x: 0; y: 0; width: 8px; height: 8px; direction: 4; mouse-cursor: nwse-resize; start(d) => { root.start-resize(d); } }
+        if !root.is-maximized: ResizeEdge { x: parent.width - 8px; y: 0; width: 8px; height: 8px; direction: 5; mouse-cursor: nesw-resize; start(d) => { root.start-resize(d); } }
+        if !root.is-maximized: ResizeEdge { x: 0; y: parent.height - 8px; width: 8px; height: 8px; direction: 6; mouse-cursor: nesw-resize; start(d) => { root.start-resize(d); } }
+        if !root.is-maximized: ResizeEdge { x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; direction: 7; mouse-cursor: nwse-resize; start(d) => { root.start-resize(d); } }
+    }
+}

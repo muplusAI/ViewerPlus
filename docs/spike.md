@@ -1,0 +1,64 @@
+# 2주 기술 검증(spike) / Two-week UI spike
+
+목적: UI 프레임워크를 **Slint(Plan A)** 로 확정할지, **Qt 6(Plan B)** 로 바꿀지 정합니다.
+아래 기준 중 **2개 이상을 넘지 못하면** Qt 6로 같은 검증을 반복합니다.
+(기준은 계획 문서 `이미지뷰어_개발도구_추천.md` 7절과 같습니다.)
+
+## 통과 기준과 현재 상태
+
+| # | 항목 | 통과 기준 | 상태 | 측정 방법 |
+|---|---|---|---|---|
+| 1 | 빈 창 + 12MP JPEG 콜드 스타트 | Windows 기준 PC 0.5초 이내 | 🟡 Linux 가상 화면에서 약 0.3초(두 번째 실행), 첫 실행 1.0초. Windows 실측 필요 | `viewerplus 사진.jpg --startup-bench` |
+| 2 | 100MP 이미지 확대·이동 | 60fps에 가깝게, 끊김 없음 | 🟡 GPU 없는 가상 화면(소프트웨어 OpenGL)에서 끌기 중 약 45fps. 실제 PC 실측 필요 | `VIEWERPLUS_FPS=1 viewerplus 큰사진.jpg` 후 끌기 |
+| 3 | 다음 장 전환(미리 읽기) | 50ms 이내 | 🟡 앞뒤 1장 미리 읽기 구현. 상태 표시줄에 "전환 N ms" 표시 | 폴더에서 → 키 |
+| 4 | Display P3 이미지를 P3 모니터에서 정확히 | 사파리·미리보기와 육안 동일 | ⚪ 미구현 (lcms2 연동 예정) | 맥북에서 비교 |
+| 5 | 끌어놓기, 단축키, 전체 화면, 다중 모니터 고DPI | 모두 동작 | 🟡 끌어놓기·단축키·F11 구현. 100%는 물리 픽셀 기준(고DPI 대응). 다중 모니터 실측 필요 | 수동 |
+| 6 | 한국어 UI, 한글 IME 입력 | 조합 중 글자 깨짐 없음 | 🟡 한국어 UI 표시 확인. 입력창(이름 바꾸기)은 아직 없음 | 수동 |
+| 7 | Windows 설치본 크기 | 30MB 이하 | 🟢 Linux 실행 파일 17.6MB(압축 전). Windows 빌드는 CI에서 확인 | CI 산출물 크기 |
+| 8 | 스크린리더가 주요 버튼을 읽음 | 기본 버튼 이름 읽힘 | 🟡 버튼마다 접근성 이름 지정. 내레이터/VoiceOver 실측 필요 | 수동 |
+| + | 직접 그린 제목 표시줄(3개 OS) | 이동·최대화·최소화·닫기·크기 조절 | 🟡 구현. Linux X11에서 동작 확인, Windows·macOS·Wayland 실측 필요 | 수동 |
+
+🟢 통과 · 🟡 구현됨, 실측 필요 · ⚪ 아직 · 🔴 실패
+
+## 구조
+
+- `crates/viewerplus-core` — UI와 무관한 코어. 디코딩(`image` 크레이트), 밉맵 피라미드, 확대·이동 계산, 폴더 탐색. 단위 테스트는 모든 CI 러너에서 돌아갑니다. UI가 Qt로 바뀌어도 그대로 씁니다.
+- `crates/viewerplus-app` — Slint UI와 실행 파일 `viewerplus`.
+
+### 큰 이미지를 그리는 방식 (기준 2)
+1. 디코딩 후 절반씩 줄인 사본(밉맵)을 256px까지 만듭니다(여러 스레드).
+2. 확대 배율에 맞는 가장 작은 단계를 고릅니다(화면 1픽셀당 이미지 1픽셀 이상).
+3. 그 단계가 4096px 이하면 통째로 한 번만 올리고, 크면 보이는 부분 + 사방 50% 여유만 잘라 올립니다.
+4. 이동 중에는 여유 안에 있는 동안 다시 자르지 않고 위치만 바꿉니다. GPU 텍스처 크기 제한도 피합니다.
+
+### 제목 표시줄
+`no-frame` 창에 Slint `WindowMoveArea`로 이동, 두 번 클릭으로 최대화, 가장자리 4px에서 winit `drag_resize_window`로 크기 조절. macOS에서는 창 버튼을 왼쪽에 둡니다. 도구 막대를 숨기면(Tab) 위쪽에 마우스를 올릴 때만 창 버튼이 나타납니다.
+
+## 테스트 이미지 만들기
+
+```sh
+cargo run --release -p viewerplus-core --example make_test_image -- 4000 3000 test-12mp.jpg
+cargo run --release -p viewerplus-core --example make_test_image -- 10000 10000 test-100mp.jpg
+```
+
+## 측정 기록
+
+| 날짜 | 환경 | 1: 12MP 시작 | 2: 100MP 이동 | 비고 |
+|---|---|---|---|---|
+| 2026-12-10 | 클라우드 Linux 컨테이너, 4코어, Xvfb + 소프트웨어 OpenGL | 0.32초 (첫 실행 1.03초) | 약 45fps | 100MP 디코딩 1.3~1.5초, 밉맵 0.12초 |
+
+## 남은 일 (2주 안)
+- Windows 10/11 실제 PC에서 기준 1·2·3·5·7·8 측정 (CI 산출물 `viewerplus-spike-Windows` 사용)
+- macOS: 제목 표시줄(신호등 버튼 대신 직접 그린 버튼이 괜찮은지), VoiceOver
+- 기준 4: lcms2로 ICC → 모니터 프로파일 변환
+- 기준 6: 이름 바꾸기 입력창으로 한글 IME 확인
+- 디코딩 시간: 100MP JPEG 1.3초는 너무 김 → 축소 디코딩(DCT 스케일링)으로 먼저 미리보기 표시 검토
+
+## 알려진 문제
+- 가상 화면(Xvfb)에서 휠 한 칸이 두 번 들어옵니다. 실제 마우스에서도 그런지 확인 필요.
+- Slint는 GPL-3.0 조건으로 사용합니다(프로젝트가 GPL-3.0-or-later이므로 앱 안 "Slint 사용" 표시 의무 없음).
+
+---
+
+## English summary
+The spike decides between Slint (Plan A) and Qt 6 (Plan B). If two or more criteria in the table fail, the same spike is repeated with Qt 6. The core crate (decoding, mip pyramid, view geometry, folder listing) is UI-independent and unit-tested. Large images are drawn from a mip pyramid: small levels are uploaded whole, large ones as a visible crop plus a 50% margin that is reused while panning. First measurements in a cloud Linux container with software OpenGL: 12 MP cold start ≈0.32 s, 100 MP panning ≈45 fps. Real Windows/macOS measurements are still needed; CI uploads a spike build for each OS.
