@@ -36,8 +36,12 @@ Rust(코어) + [Slint](https://slint.dev)(UI). UI 프레임워크는 2주 기술
 | Ctrl+O | 열기 (파일을 창에 끌어다 놓아도 됩니다) |
 | Ctrl+0 / Ctrl+1 | 화면 맞춤 / 실제 크기(100%) |
 | + / − , 마우스 휠 | 확대 / 축소 |
-| 마우스 끌기 | 이동 |
-| ← → , PageUp/PageDown, Space | 이전 / 다음 이미지 |
+| 마우스 끌기, 방향키(확대 중) | 이동 |
+| ← → (화면에 맞을 때), PageUp/PageDown, Space | 이전 / 다음 이미지 |
+| Home / End | 첫 / 마지막 이미지 |
+| Enter, 더블클릭 | 전체 화면 |
+| B | 배경색 바꾸기(체커보드·검정·회색·흰색) |
+| K | 다음 사진에서 배율 유지 켜기/끄기 |
 | R / L (또는 ] / [) | 오른쪽 / 왼쪽으로 90° 회전 (보기 전용) |
 | H / V | 좌우 / 상하 뒤집기 (보기 전용) |
 | F2 | 파일 이름 바꾸기 |
@@ -78,8 +82,12 @@ Rust core + [Slint](https://slint.dev) UI. The UI toolkit is confirmed after a t
 | Ctrl+O | Open (or drop a file on the window) |
 | Ctrl+0 / Ctrl+1 | Fit to window / actual size (100%) |
 | + / −, mouse wheel | Zoom in / out |
-| Mouse drag | Pan |
-| ← →, PageUp/PageDown, Space | Previous / next image |
+| Mouse drag, arrow keys (when zoomed in) | Pan |
+| ← → (when the image fits), PageUp/PageDown, Space | Previous / next image |
+| Home / End | First / last image |
+| Enter, double-click | Full screen |
+| B | Cycle background (checkerboard, black, gray, white) |
+| K | Keep zoom on the next image on/off |
 | R / L (or ] / [) | Rotate right / left 90° (view only) |
 | H / V | Flip horizontal / vertical (view only) |
 | F2 | Rename file |
