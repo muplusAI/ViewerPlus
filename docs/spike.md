@@ -11,7 +11,7 @@
 | 1 | 빈 창 + 12MP JPEG 콜드 스타트 | Windows 기준 PC 0.5초 이내 | 🟡 Linux 가상 화면에서 약 0.3초(두 번째 실행), 첫 실행 1.0초. Windows 실측 필요 | `viewerplus 사진.jpg --startup-bench` |
 | 2 | 100MP 이미지 확대·이동 | 60fps에 가깝게, 끊김 없음 | 🟡 GPU 없는 가상 화면(소프트웨어 OpenGL)에서 끌기 중 약 45fps. 실제 PC 실측 필요 | `VIEWERPLUS_FPS=1 viewerplus 큰사진.jpg` 후 끌기 |
 | 3 | 다음 장 전환(미리 읽기) | 50ms 이내 | 🟡 앞뒤 1장 미리 읽기 구현. 상태 표시줄에 "전환 N ms" 표시 | 폴더에서 → 키 |
-| 4 | Display P3 이미지를 P3 모니터에서 정확히 | 사파리·미리보기와 육안 동일 | 🟡 1단계 구현: 이미지에 들어 있는 ICC 프로파일(P3, Adobe RGB 등)을 lcms2로 sRGB로 변환. 상태 표시줄에 "Display P3 → sRGB" 표시. 2단계(모니터 프로파일로 변환, P3 화면에서 넓은 색 그대로 표시)는 남음 | 맥북에서 비교 |
+| 4 | Display P3 이미지를 P3 모니터에서 정확히 | 사파리·미리보기와 육안 동일 | 🟡 구현: 이미지 ICC(없으면 sRGB) → **창이 있는 모니터의 프로파일**로 변환(lcms2). Windows는 색 관리에 지정된 프로파일, macOS는 디스플레이 ColorSync 프로파일. 창을 다른 모니터로 옮기면 다시 변환. Linux는 아직 sRGB. 맥북 실측 필요 | 맥북에서 사파리와 비교. 모니터 없이 시험: `VIEWERPLUS_DISPLAY_ICC=프로파일.icc` |
 | 5 | 끌어놓기, 단축키, 전체 화면, 다중 모니터 고DPI | 모두 동작 | 🟡 끌어놓기·단축키·F11 구현. 100%는 물리 픽셀 기준(고DPI 대응). 다중 모니터 실측 필요 | 수동 |
 | 6 | 한국어 UI, 한글 IME 입력 | 조합 중 글자 깨짐 없음 | 🟡 F2 이름 바꾸기 입력창 추가(실제로 파일 이름을 바꿈). Windows·macOS에서 한글 입력 실측 필요 | F2 누르고 한글 입력 |
 | 7 | Windows 설치본 크기 | 30MB 이하 | 🟢 Linux 실행 파일 17.6MB(압축 전). Windows 빌드는 CI에서 확인 | CI 산출물 크기 |
@@ -51,7 +51,7 @@ cargo run --release -p viewerplus-core --example make_test_image -- 10000 10000 
 ## 남은 일 (2주 안)
 - Windows 10/11 실제 PC에서 기준 1·2·3·5·7·8 측정 (CI 산출물 `viewerplus-spike-Windows` 사용)
 - macOS: 제목 표시줄(신호등 버튼 대신 직접 그린 버튼이 괜찮은지), VoiceOver
-- 기준 4 2단계: 모니터 프로파일 읽기(Windows WCS/ICM, macOS ColorSync) 후 그 프로파일로 변환
+- 기준 4: 맥북(P3)에서 사파리와 나란히 비교, Windows 넓은 색 영역 모니터 확인, Linux(X11 `_ICC_PROFILE`/colord) 지원
 - 기준 6: 이름 바꾸기 입력창으로 한글 IME 실측 (Windows MS 입력기, macOS 두벌식)
 - 디코딩 시간: 100MP JPEG 1.3초는 너무 김 → 축소 디코딩(DCT 스케일링)으로 먼저 미리보기 표시 검토
 
@@ -59,6 +59,7 @@ cargo run --release -p viewerplus-core --example make_test_image -- 10000 10000 
 - 2026-12-11: Windows에서 창 버튼(최대화·닫기) 글자가 깨짐 → 글꼴 기호 대신 벡터 아이콘으로 그림. 앱 아이콘(V+) 추가: 창·작업 표시줄·exe 파일. RAW/DNG 지원 추가(실행 파일 17.6MB → 25.5MB, Linux 압축 전).
 
 - 2026-12-11: 색 관리 1단계(ICC → sRGB, lcms2), JPEG 등의 EXIF 회전 정보 적용(세로 사진), F2 이름 바꾸기 입력창(한글 IME 확인용), 입력 위젯을 어두운 테마로. 보기용 회전·뒤집기(R/L/H/V, 도구 막대 버튼) — 사용자 요청으로 기본 기능. 이전/다음 버튼을 제목 표시줄에서 빼고, 이미지 영역 좌우 끝에 마우스를 올리면 나타나는 버튼으로 바꿈.
+- 2026-12-11: 색 관리 2단계 — 모니터 프로파일 읽기(Windows `GetICMProfileW`, macOS `CGDisplayCopyColorSpace`)와 변환, 모니터 이동 감지. 시험용 P3 프로파일 생성 예제(`make_test_profile`).
 
 ## 알려진 문제
 - 가상 화면(Xvfb)에서 휠 한 칸이 두 번 들어옵니다. 실제 마우스에서도 그런지 확인 필요.

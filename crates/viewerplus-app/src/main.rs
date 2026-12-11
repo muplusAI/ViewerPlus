@@ -12,6 +12,7 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod display;
 mod loader;
 
 use std::cell::RefCell;
@@ -46,6 +47,8 @@ struct State {
     cache: Vec<Arc<LoadedImage>>,
     /// When the user asked for `wanted`, for the "next image" timing.
     requested_at: Option<Instant>,
+    /// Monitor the profile was last read for (see `check_display`).
+    monitor_key: Option<String>,
 }
 
 thread_local! {
@@ -91,12 +94,21 @@ fn main() -> Result<(), slint::PlatformError> {
     install_window_hooks(&ui);
     install_frame_hooks(&ui, started, options.startup_bench);
 
-    if let Some(file) = options.file {
-        open_path(&ui, &file);
-    } else if options.startup_bench {
+    if options.file.is_none() && options.startup_bench {
         eprintln!("--startup-bench needs an image path");
         std::process::exit(2);
     }
+    // Open the first image once the event loop runs, so that the monitor
+    // profile is known before it is decoded.
+    let w = ui.as_weak();
+    let file = options.file;
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        let Some(ui) = w.upgrade() else { return };
+        check_display(&ui);
+        if let Some(file) = &file {
+            open_path(&ui, file);
+        }
+    });
 
     ui.run()
 }
@@ -259,7 +271,11 @@ fn install_window_hooks(ui: &AppWindow) {
                 if ui.get_is_maximized() != maximized {
                     ui.set_is_maximized(maximized);
                 }
+                check_display(&ui);
             }
+            winit::event::WindowEvent::Moved(_)
+            | winit::event::WindowEvent::ScaleFactorChanged { .. }
+            | winit::event::WindowEvent::Focused(true) => check_display(&ui),
             _ => {}
         }
         EventResult::Propagate
@@ -323,6 +339,39 @@ fn install_frame_hooks(ui: &AppWindow, started: Instant, startup_bench: bool) {
     });
     if let Err(e) = result {
         eprintln!("rendering notifier unavailable: {e:?}");
+    }
+}
+
+/// Re-reads the monitor profile when the window is on a different monitor
+/// than before, and re-decodes the current image if the profile changed.
+fn check_display(ui: &AppWindow) {
+    let monitor = ui.window().with_winit_window(|w| w.current_monitor()).flatten();
+    let key = monitor.as_ref().map_or_else(|| "unknown".to_string(), display::monitor_key);
+    let changed = STATE.with_borrow_mut(|s| {
+        if s.monitor_key.as_deref() == Some(key.as_str()) {
+            return false;
+        }
+        let first = s.monitor_key.is_none();
+        s.monitor_key = Some(key);
+        !first || s.current.is_some()
+    });
+    let profile = display::profile_for(monitor.as_ref());
+    let previous = LOADER.with_borrow(|l| {
+        l.as_ref().map(|l| {
+            let old = l.display_profile();
+            l.set_display_profile(profile.clone());
+            old
+        })
+    });
+    if changed && previous.flatten() != profile {
+        // Colours depend on the monitor: drop decoded images and reload.
+        let current = STATE.with_borrow_mut(|s| {
+            s.cache.clear();
+            s.current.as_ref().map(|c| c.path.clone())
+        });
+        if let Some(path) = current {
+            request(ui, path);
+        }
     }
 }
 
