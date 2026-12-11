@@ -4,6 +4,15 @@
 // Spike UI for 뷰어+ / Viewer+.
 // Colours follow the confirmed mockup (시안/확정시안.html, dark theme).
 
+export global Icons {
+    out property <string> minimize: "M 0 5 L 10 5";
+    out property <string> maximize: "M 0.5 0.5 L 9.5 0.5 L 9.5 9.5 L 0.5 9.5 Z";
+    out property <string> restore: "M 0.5 2.5 L 7.5 2.5 L 7.5 9.5 L 0.5 9.5 Z M 2.5 2.5 L 2.5 0.5 L 9.5 0.5 L 9.5 7.5 L 7.5 7.5";
+    out property <string> close: "M 0.5 0.5 L 9.5 9.5 M 9.5 0.5 L 0.5 9.5";
+    out property <string> previous: "M 6.5 1 L 2.5 5 L 6.5 9";
+    out property <string> next: "M 3.5 1 L 7.5 5 L 3.5 9";
+}
+
 export global Theme {
     out property <color> bg: #131417;
     out property <color> canvas: #0f1012;
@@ -31,12 +40,29 @@ component BarButton inherits Rectangle {
     accessible-role: button;
     accessible-label: tooltip != "" ? tooltip : text;
     accessible-action-default => { root.clicked(); }
-    Text {
+    // Vector icon (10x10 view box). Used for window buttons and arrows so they do
+    // not depend on which symbol glyphs the system fonts have.
+    in property <string> icon;
+    if root.icon == "": Text {
         text: root.text;
         color: ta.has-hover && danger ? white : Theme.fg;
         font-size: 13px;
         horizontal-alignment: center;
         vertical-alignment: center;
+    }
+    if root.icon != "": Path {
+        width: 10px;
+        height: 10px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        commands: root.icon;
+        stroke: ta.has-hover && danger ? white : Theme.fg;
+        stroke-width: 1px;
+        fill: transparent;
     }
     ta := TouchArea {
         clicked => { root.clicked(); }
@@ -56,6 +82,7 @@ component ResizeEdge inherits TouchArea {
 export component AppWindow inherits Window {
     title: file-name == "" ? "뷰어+" : file-name + " - 뷰어+";
     no-frame: true;
+    icon: @image-url("../../../assets/icon/viewerplus-256.png");
     background: Theme.bg;
     min-width: 480px;
     min-height: 320px;
@@ -180,9 +207,9 @@ export component AppWindow inherits Window {
                         alignment: start;
                         if root.mac-style: HorizontalLayout {
                             spacing: 2px;
-                            BarButton { text: "✕"; tooltip: "닫기 / Close"; danger: true; button-width: 30px; y: 6px; clicked => { root.close-window(); } }
-                            BarButton { text: "—"; tooltip: "최소화 / Minimize"; button-width: 30px; y: 6px; clicked => { root.minimize-window(); } }
-                            BarButton { text: root.is-maximized ? "❐" : "☐"; tooltip: "최대화 / Maximize"; button-width: 30px; y: 6px; clicked => { root.toggle-maximize(); } }
+                            BarButton { icon: Icons.close; tooltip: "닫기 / Close"; danger: true; button-width: 30px; y: 6px; clicked => { root.close-window(); } }
+                            BarButton { icon: Icons.minimize; tooltip: "최소화 / Minimize"; button-width: 30px; y: 6px; clicked => { root.minimize-window(); } }
+                            BarButton { icon: root.is-maximized ? Icons.restore : Icons.maximize; tooltip: "최대화 / Maximize"; button-width: 30px; y: 6px; clicked => { root.toggle-maximize(); } }
                         }
                         // Brand
                         HorizontalLayout {
@@ -212,8 +239,8 @@ export component AppWindow inherits Window {
                             }
                         }
                         BarButton { text: "열기"; tooltip: "열기 (Ctrl+O) / Open"; button-width: 44px; y: 6px; clicked => { root.open-file(); } }
-                        BarButton { text: "‹"; tooltip: "이전 / Previous"; y: 6px; clicked => { root.previous-image(); } }
-                        BarButton { text: "›"; tooltip: "다음 / Next"; y: 6px; clicked => { root.next-image(); } }
+                        BarButton { icon: Icons.previous; tooltip: "이전 / Previous"; y: 6px; clicked => { root.previous-image(); } }
+                        BarButton { icon: Icons.next; tooltip: "다음 / Next"; y: 6px; clicked => { root.next-image(); } }
                     }
 
                     // File name in the middle
@@ -250,9 +277,9 @@ export component AppWindow inherits Window {
                         Rectangle { width: 10px; }
                         if !root.mac-style: HorizontalLayout {
                             spacing: 0px;
-                            BarButton { text: "—"; tooltip: "최소화 / Minimize"; button-width: 44px; y: 6px; clicked => { root.minimize-window(); } }
-                            BarButton { text: root.is-maximized ? "❐" : "☐"; tooltip: root.is-maximized ? "이전 크기로 / Restore" : "최대화 / Maximize"; button-width: 44px; y: 6px; clicked => { root.toggle-maximize(); } }
-                            BarButton { text: "✕"; tooltip: "닫기 / Close"; danger: true; button-width: 44px; y: 6px; clicked => { root.close-window(); } }
+                            BarButton { icon: Icons.minimize; tooltip: "최소화 / Minimize"; button-width: 44px; y: 6px; clicked => { root.minimize-window(); } }
+                            BarButton { icon: root.is-maximized ? Icons.restore : Icons.maximize; tooltip: root.is-maximized ? "이전 크기로 / Restore" : "최대화 / Maximize"; button-width: 44px; y: 6px; clicked => { root.toggle-maximize(); } }
+                            BarButton { icon: Icons.close; tooltip: "닫기 / Close"; danger: true; button-width: 44px; y: 6px; clicked => { root.close-window(); } }
                         }
                     }
                 }
@@ -347,9 +374,9 @@ export component AppWindow inherits Window {
                                     alignment: end;
                                     padding-right: 6px;
                                     spacing: 0px;
-                                    BarButton { text: "—"; button-width: 44px; y: 6px; clicked => { root.minimize-window(); } }
-                                    BarButton { text: root.is-maximized ? "❐" : "☐"; button-width: 44px; y: 6px; clicked => { root.toggle-maximize(); } }
-                                    BarButton { text: "✕"; danger: true; button-width: 44px; y: 6px; clicked => { root.close-window(); } }
+                                    BarButton { icon: Icons.minimize; button-width: 44px; y: 6px; clicked => { root.minimize-window(); } }
+                                    BarButton { icon: root.is-maximized ? Icons.restore : Icons.maximize; button-width: 44px; y: 6px; clicked => { root.toggle-maximize(); } }
+                                    BarButton { icon: Icons.close; danger: true; button-width: 44px; y: 6px; clicked => { root.close-window(); } }
                                 }
                             }
                         }

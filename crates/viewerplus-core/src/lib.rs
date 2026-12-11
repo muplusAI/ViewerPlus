@@ -10,6 +10,7 @@
 pub mod decode;
 pub mod folder;
 pub mod pyramid;
+pub mod raw;
 pub mod view;
 
 pub use decode::{DecodeError, LoadedImage, load_image};

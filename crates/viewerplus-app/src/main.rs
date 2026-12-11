@@ -107,7 +107,8 @@ fn connect_callbacks(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let picked = rfd::FileDialog::new()
             .set_title("이미지 열기 / Open image")
-            .add_filter("이미지 / Images", folder::SUPPORTED_EXTENSIONS)
+            .add_filter("이미지 / Images", &all_extensions())
+            .add_filter("카메라 RAW / Camera RAW", viewerplus_core::raw::RAW_EXTENSIONS)
             .add_filter("모든 파일 / All files", &["*"])
             .pick_file();
         if let Some(path) = picked {
@@ -478,6 +479,10 @@ fn prefetch_neighbours() {
             }
         }
     });
+}
+
+fn all_extensions() -> Vec<&'static str> {
+    folder::SUPPORTED_EXTENSIONS.iter().chain(viewerplus_core::raw::RAW_EXTENSIONS).copied().collect()
 }
 
 fn display_name(path: &Path) -> String {

@@ -16,7 +16,9 @@ accepted = [
     "Unlicense",
     "MPL-2.0",
     "OFL-1.1",
+    "LGPL-2.1-only",
     "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
     "LGPL-3.0-or-later",
     "GPL-2.0-or-later",
     "GPL-3.0-only",
@@ -28,3 +30,7 @@ accepted = [
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 private = { ignore = true }
+
+[rawler]
+clarify.license = "LGPL-2.1-only"
+clarify.files = [{ path = "LICENSE", license = "LGPL-2.1-only", checksum = "4bb33cc4cd956b56b779b501f18cae46a9e26f8c8500cca86ed758b8bc5e1788" }]
