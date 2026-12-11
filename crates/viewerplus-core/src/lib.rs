@@ -13,9 +13,11 @@ pub mod decode;
 pub mod folder;
 pub mod formats;
 pub mod heif;
+pub mod metadata;
 pub mod preview;
 pub mod pyramid;
 pub mod raw;
+pub mod strip;
 pub mod thumbnail;
 pub mod view;
 

@@ -33,6 +33,17 @@ export global Theme {
 }
 
 // One cell of the thumbnail strip. `x` is set by Rust (virtual scrolling).
+// Info panel content (FR-META-01).
+export struct InfoRow {
+    label: string,
+    value: string,
+}
+
+export struct InfoSection {
+    title: string,
+    rows: [InfoRow],
+}
+
 export struct ThumbItem {
     index: int,
     x: length,
@@ -220,6 +231,27 @@ export component AppWindow inherits Window {
     out property <length> strip-cell: 64px;
     property <string> strip-hover;
     callback thumb-clicked(int);
+    // Info panel (I): sections, GPS block and actions.
+    in-out property <bool> panel-open;
+    in property <[InfoSection]> info-sections;
+    in property <bool> has-gps;
+    in property <string> gps-text;
+    in property <bool> can-strip;
+    callback toggle-panel();
+    callback open-map();
+    callback strip-requested(int);
+    // Confirmation dialog for actions that change the file.
+    in-out property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-text;
+    in property <string> confirm-button;
+    callback confirm-accepted();
+    // Sort menu (FR-NAV-02).
+    in property <string> sort-label;
+    in property <[string]> sort-keys;
+    in property <int> sort-index;
+    in property <bool> sort-descending;
+    callback sort-chosen(int, bool);
     callback strip-scrolled(float);
     callback strip-resized(length);
     callback toggle-animation();
@@ -228,6 +260,10 @@ export component AppWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(event) => {
+            if root.confirm-open {
+                if event.text == Key.Escape { root.confirm-open = false; }
+                return accept;
+            }
             if event.modifiers.control && (event.text == "o" || event.text == "O") {
                 root.open-file();
                 return accept;
@@ -302,6 +338,10 @@ export component AppWindow inherits Window {
             }
             if !root.rename-open && (event.text == "v" || event.text == "V") {
                 root.transform-image(3);
+                return accept;
+            }
+            if !root.rename-open && !root.confirm-open && (event.text == "i" || event.text == "I") {
+                root.toggle-panel();
                 return accept;
             }
             if event.text == Key.F2 {
@@ -388,6 +428,52 @@ export component AppWindow inherits Window {
                             }
                         }
                         BarButton { text: "열기"; tooltip: "열기 (Ctrl+O) / Open"; button-width: 44px; y: 6px; clicked => { root.open-file(); } }
+                        BarButton {
+                            text: root.sort-label;
+                            tooltip: "정렬 / Sort";
+                            button-width: 112px;
+                            y: 6px;
+                            clicked => { sort-popup.show(); }
+                        }
+                        sort-popup := PopupWindow {
+                            x: 140px;
+                            y: 38px;
+                            width: 180px;
+                            Rectangle {
+                                background: Theme.bar;
+                                border-radius: 6px;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    for key[i] in root.sort-keys: Rectangle {
+                                        height: 28px;
+                                        border-radius: 4px;
+                                        background: key-touch.has-hover ? Theme.hover : transparent;
+                                        Text {
+                                            x: 10px;
+                                            text: (i == root.sort-index ? "● " : "   ") + key;
+                                            color: Theme.fg;
+                                            vertical-alignment: center;
+                                        }
+                                        key-touch := TouchArea { clicked => { root.sort-chosen(i, root.sort-descending); } }
+                                    }
+                                    Rectangle { height: 1px; background: Theme.line; }
+                                    Rectangle {
+                                        height: 28px;
+                                        border-radius: 4px;
+                                        background: dir-touch.has-hover ? Theme.hover : transparent;
+                                        Text {
+                                            x: 10px;
+                                            text: root.sort-descending ? "↓ 내림차순 (바꾸기)" : "↑ 오름차순 (바꾸기)";
+                                            color: Theme.fg;
+                                            vertical-alignment: center;
+                                        }
+                                        dir-touch := TouchArea { clicked => { root.sort-chosen(root.sort-index, !root.sort-descending); } }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // File name in the middle
@@ -404,6 +490,7 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 2px;
                         alignment: end;
+                        BarButton { text: "정보"; tooltip: "정보 패널 (I) / Info"; button-width: 44px; y: 6px; clicked => { root.toggle-panel(); } }
                         BarButton { icon: Icons.rotate-left; tooltip: "왼쪽으로 회전 (L) / Rotate left"; y: 6px; clicked => { root.transform-image(0); } }
                         BarButton { icon: Icons.rotate-right; tooltip: "오른쪽으로 회전 (R) / Rotate right"; y: 6px; clicked => { root.transform-image(1); } }
                         Rectangle { width: 6px; }
@@ -435,6 +522,7 @@ export component AppWindow inherits Window {
                 }
             }
 
+            HorizontalLayout {
             // ---- Image canvas ----
             canvas := Rectangle {
                 background: root.background-mode == 1 ? #000000 : root.background-mode == 2 ? #6b6e75 : root.background-mode == 3 ? #ffffff : Theme.canvas;
@@ -629,6 +717,53 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // ---- Info panel ----
+            if root.panel-open && root.toolbar-visible: Rectangle {
+                width: 300px;
+                background: Theme.bar;
+                Rectangle { x: 0; width: 1px; background: Theme.line; }
+                Flickable {
+                    x: 1px;
+                    width: parent.width - 1px;
+                    content-height: panel-col.preferred-height;
+                    panel-col := VerticalLayout {
+                        padding: 16px;
+                        spacing: 14px;
+                        alignment: start;
+                        Text { text: "정보"; color: Theme.fg; font-size: 15px; font-weight: 700; }
+                        if root.has-gps: Rectangle {
+                            border-radius: 6px;
+                            background: #3a2a14;
+                            border-width: 1px;
+                            border-color: Theme.accent;
+                            height: gps-col.preferred-height;
+                            gps-col := VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+                                Text { text: "📍 이 사진에는 위치 정보가 있습니다"; color: Theme.accent; font-weight: 700; wrap: word-wrap; }
+                                Text { text: root.gps-text; color: Theme.fg; font-family: "Consolas"; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Button { text: "지도에서 보기"; clicked => { root.open-map(); } }
+                                    if root.can-strip: Button { text: "위치 지우기"; clicked => { root.strip-requested(0); } }
+                                }
+                            }
+                        }
+                        for section in root.info-sections: VerticalLayout {
+                            spacing: 4px;
+                            Text { text: section.title; color: Theme.muted; font-size: 11.5px; font-weight: 700; }
+                            for row in section.rows: HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: row.label; color: Theme.muted; width: 84px; font-size: 12px; }
+                                Text { text: row.value; color: Theme.fg; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
+                            }
+                        }
+                        if root.can-strip: Button { text: "모든 메타데이터 지우기…"; clicked => { root.strip-requested(1); } }
+                    }
+                }
+            }
+            }
+
             // ---- Thumbnail strip ----
             if root.toolbar-visible && root.strip-visible: strip := Rectangle {
                 height: 60px;
@@ -720,6 +855,32 @@ export component AppWindow inherits Window {
                         color: Theme.muted;
                         font-size: 11.5px;
                         vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // ---- Confirmation dialog ----
+        if root.confirm-open: Rectangle {
+            background: #00000080;
+            TouchArea { }
+            Rectangle {
+                width: 440px;
+                height: confirm-col.preferred-height;
+                border-radius: 8px;
+                background: Theme.bar;
+                border-width: 1px;
+                border-color: Theme.line;
+                confirm-col := VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    Text { text: root.confirm-title; color: Theme.fg; font-size: 15px; font-weight: 700; }
+                    Text { text: root.confirm-text; color: Theme.muted; wrap: word-wrap; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        Button { text: "취소"; clicked => { root.confirm-open = false; root.focus-viewer(); } }
+                        Button { text: root.confirm-button; primary: true; clicked => { root.confirm-accepted(); } }
                     }
                 }
             }
