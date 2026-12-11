@@ -15,20 +15,24 @@
 mod display;
 mod loader;
 mod settings;
+mod thumbs;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
-use slint::{ComponentHandle, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
+use slint::{ComponentHandle, Image, Model, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use viewerplus_core::anim::{AnimFrame, Player};
 use viewerplus_core::view::{self, PixelRect, Viewport};
 use viewerplus_core::{DecodeError, LoadedImage, Pyramid, Transform, ViewState, folder};
 
 use loader::{LoadResult, Loader, Outcome};
 use settings::{Settings, WindowPlacement};
+use thumbs::{ThumbResult, Thumbnailer};
 
 slint::include_modules!();
 
@@ -44,6 +48,10 @@ const ANIMATION_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 const FRAME_RETRY: Duration = Duration::from_millis(8);
 /// Microsoft Store page of the HEVC Video Extensions, which Windows needs to
 /// open HEIC photos (the HEIF Image Extensions are usually preinstalled).
+/// Thumbnails kept in memory for the strip (about 64 KB each).
+const THUMB_MEMORY_ITEMS: usize = 1500;
+/// Thumbnails requested beyond each end of the visible strip.
+const THUMB_LOOKAHEAD: usize = 12;
 const HEVC_STORE_URL: &str = "ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7";
 
 #[derive(Default)]
@@ -86,11 +94,18 @@ struct State {
     anim_paused: bool,
     /// Link behind the error screen's extra button (codec download).
     error_url: Option<&'static str>,
+    /// Thumbnails made so far (`None`: could not be made).
+    thumbs: HashMap<PathBuf, Option<Image>>,
+    /// Strip scroll position, in cells from the first file.
+    strip_first: f32,
+    strip_width: f32,
+    strip_model: Option<Rc<VecModel<ThumbItem>>>,
 }
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     static LOADER: RefCell<Option<Loader>> = const { RefCell::new(None) };
+    static THUMBS: RefCell<Option<Thumbnailer>> = const { RefCell::new(None) };
 }
 
 struct Options {
@@ -136,6 +151,23 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = weak.upgrade_in_event_loop(move |ui| on_loaded(&ui, result));
         }))
     });
+
+    let weak = ui.as_weak();
+    let cache = directories::ProjectDirs::from("", "", "ViewerPlus").map(|d| {
+        viewerplus_core::thumbnail::ThumbCache::new(
+            d.cache_dir().join("thumbnails"),
+            viewerplus_core::thumbnail::DEFAULT_CACHE_BYTES,
+        )
+    });
+    THUMBS.with(|t| {
+        *t.borrow_mut() = Some(Thumbnailer::spawn(cache, move |result| {
+            let _ = weak.upgrade_in_event_loop(move |ui| on_thumbnail(&ui, result));
+        }))
+    });
+    let model = Rc::new(VecModel::<ThumbItem>::default());
+    ui.set_thumbs(model.clone().into());
+    ui.set_strip_visible(true);
+    STATE.with_borrow_mut(|s| s.strip_model = Some(model));
 
     connect_callbacks(&ui);
     install_window_hooks(&ui);
@@ -329,6 +361,26 @@ fn connect_callbacks(ui: &AppWindow) {
     ui.on_step_frame(move |delta| {
         let Some(ui) = w.upgrade() else { return };
         step_frame(&ui, delta);
+    });
+
+    let w = ui.as_weak();
+    ui.on_thumb_clicked(move |index| {
+        let Some(ui) = w.upgrade() else { return };
+        go_to(&ui, index.max(0) as usize);
+    });
+
+    let w = ui.as_weak();
+    ui.on_strip_scrolled(move |cells| {
+        let Some(ui) = w.upgrade() else { return };
+        STATE.with_borrow_mut(|s| s.strip_first += cells);
+        update_strip(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_strip_resized(move |width| {
+        let Some(ui) = w.upgrade() else { return };
+        STATE.with_borrow_mut(|s| s.strip_width = width);
+        center_strip(&ui);
     });
 
     ui.on_error_action_clicked(move || {
@@ -541,6 +593,7 @@ fn apply_listing(ui: &AppWindow, generation: u64, files: Vec<PathBuf>) {
     if changed {
         update_info(ui, None);
         prefetch_neighbours();
+        center_strip(ui);
     }
 }
 
@@ -601,6 +654,114 @@ fn step(ui: &AppWindow, delta: isize) {
     }
 }
 
+/// Shows the `index`-th file of the folder (thumbnail click).
+fn go_to(ui: &AppWindow, index: usize) {
+    let target = STATE.with_borrow_mut(|s| {
+        if index >= s.files.len() || (index == s.index && s.current.is_some()) {
+            return None;
+        }
+        s.direction = if index < s.index { -1 } else { 1 };
+        s.index = index;
+        Some(s.files[index].clone())
+    });
+    if let Some(path) = target {
+        carry_zoom();
+        request(ui, path);
+    }
+}
+
+/// Scrolls the strip so that the current file is in the middle.
+fn center_strip(ui: &AppWindow) {
+    let cell = ui.get_strip_cell();
+    STATE.with_borrow_mut(|s| {
+        let visible = s.strip_width / cell;
+        s.strip_first = s.index as f32 + 0.5 - visible / 2.0;
+    });
+    update_strip(ui);
+}
+
+/// Rebuilds the visible strip cells and asks for missing thumbnails.
+fn update_strip(ui: &AppWindow) {
+    let cell = ui.get_strip_cell();
+    let wanted = STATE.with_borrow_mut(|s| {
+        let model = s.strip_model.clone()?;
+        let len = s.files.len();
+        if len < 2 || s.strip_width <= 0.0 {
+            model.set_vec(Vec::new());
+            ui.set_strip_visible(false);
+            return None;
+        }
+        ui.set_strip_visible(true);
+        let visible = s.strip_width / cell;
+        // Keep the strip filled: no scrolling past either end.
+        let max_first = (len as f32 - visible).max(0.0);
+        let first = if len as f32 <= visible {
+            // Few files: centre them.
+            -(visible - len as f32) / 2.0
+        } else {
+            s.strip_first.clamp(0.0, max_first)
+        };
+        s.strip_first = first;
+        let start = first.floor().max(0.0) as usize;
+        let end = ((first + visible).ceil().max(0.0) as usize + 1).min(len);
+        let items: Vec<ThumbItem> = (start..end)
+            .map(|i| {
+                let path = &s.files[i];
+                let thumb = s.thumbs.get(path);
+                ThumbItem {
+                    index: i as i32,
+                    x: (i as f32 - first) * cell,
+                    image: thumb.and_then(|t| t.clone()).unwrap_or_default(),
+                    ready: matches!(thumb, Some(Some(_))),
+                    failed: matches!(thumb, Some(None)),
+                    current: i == s.index,
+                    name: display_name(path).into(),
+                }
+            })
+            .collect();
+        // Reuse rows when the count is unchanged, to avoid re-creating items.
+        if model.row_count() == items.len() {
+            for (row, item) in items.into_iter().enumerate() {
+                model.set_row_data(row, item);
+            }
+        } else {
+            model.set_vec(items);
+        }
+        // Missing thumbnails, nearest to the middle of the strip first.
+        let middle = (first + visible / 2.0).max(0.0) as usize;
+        let from = start.saturating_sub(THUMB_LOOKAHEAD);
+        let to = (end + THUMB_LOOKAHEAD).min(len);
+        let mut todo: Vec<usize> = (from..to).filter(|i| !s.thumbs.contains_key(&s.files[*i])).collect();
+        todo.sort_by_key(|i| i.abs_diff(middle));
+        Some(todo.into_iter().map(|i| s.files[i].clone()).collect::<Vec<_>>())
+    });
+    if let Some(paths) = wanted {
+        THUMBS.with_borrow(|t| t.as_ref().map(|t| t.request(paths)));
+    }
+}
+
+fn on_thumbnail(ui: &AppWindow, result: ThumbResult) {
+    let image = result.image.map(|rgba| {
+        let (w, h) = rgba.dimensions();
+        Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba.as_raw(), w, h))
+    });
+    let shown = STATE.with_borrow_mut(|s| {
+        if s.thumbs.len() >= THUMB_MEMORY_ITEMS {
+            // Simple bound: forget everything not near the current file.
+            let keep: std::collections::HashSet<&PathBuf> =
+                s.files.iter().skip(s.index.saturating_sub(100)).take(200).collect();
+            s.thumbs.retain(|p, _| keep.contains(p));
+        }
+        s.thumbs.insert(result.path.clone(), image);
+        s.strip_model
+            .as_ref()
+            .is_some_and(|m| m.iter().any(|item| s.files.get(item.index as usize) == Some(&result.path)))
+    });
+    if shown {
+        update_strip(ui);
+    }
+}
+
 enum Jump {
     First,
     Last,
@@ -657,6 +818,7 @@ fn arrow_key(ui: &AppWindow, dx: i32, dy: i32) {
 
 /// Shows `path` now if it is cached, otherwise asks the loader for it.
 fn request(ui: &AppWindow, path: PathBuf) {
+    center_strip(ui);
     let cached = STATE.with_borrow_mut(|s| {
         s.wanted = Some(path.clone());
         s.requested_at = Some(Instant::now());

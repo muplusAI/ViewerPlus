@@ -73,6 +73,33 @@ pub fn decode_raw(path: &Path) -> Result<(DynamicImage, RawSourceKind), String> 
     Ok((image, RawSourceKind::Developed))
 }
 
+/// A small picture for the thumbnail strip: the camera's embedded thumbnail
+/// or preview (whichever is at least `min_side` on its long side), rotated.
+pub fn raw_thumbnail(path: &Path, min_side: u32) -> Option<DynamicImage> {
+    let source = RawSource::new(path).ok()?;
+    let params = RawDecodeParams::default();
+    let decoder = rawler::get_decoder(&source).ok()?;
+    let orientation = decoder
+        .raw_metadata(&source, &params)
+        .ok()
+        .and_then(|m| m.exif.orientation)
+        .and_then(|o| u8::try_from(o).ok())
+        .and_then(Orientation::from_exif);
+    let big_enough = |img: &DynamicImage| img.width().max(img.height()) >= min_side;
+    let mut image = [
+        decoder.thumbnail_image(&source, &params).ok().flatten(),
+        decoder.preview_image(&source, &params).ok().flatten(),
+        decoder.full_image(&source, &params).ok().flatten(),
+    ]
+    .into_iter()
+    .flatten()
+    .find(big_enough)?;
+    if let Some(o) = orientation {
+        image.apply_orientation(o);
+    }
+    Some(image)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

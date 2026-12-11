@@ -32,6 +32,17 @@ export global Theme {
     out property <color> close-hover: #c42b1c;
 }
 
+// One cell of the thumbnail strip. `x` is set by Rust (virtual scrolling).
+export struct ThumbItem {
+    index: int,
+    x: length,
+    image: image,
+    ready: bool,
+    failed: bool,
+    current: bool,
+    name: string,
+}
+
 component BarButton inherits Rectangle {
     in property <string> text;
     in property <string> tooltip;
@@ -203,6 +214,14 @@ export component AppWindow inherits Window {
     callback transform-image(int);
     callback rename-confirmed(string);
     callback error-action-clicked();
+    // Thumbnail strip (FR-THUMB-01): only the visible cells are in `thumbs`.
+    in property <[ThumbItem]> thumbs;
+    in property <bool> strip-visible;
+    out property <length> strip-cell: 64px;
+    property <string> strip-hover;
+    callback thumb-clicked(int);
+    callback strip-scrolled(float);
+    callback strip-resized(length);
     callback toggle-animation();
     callback step-frame(int);
     public function focus-viewer() { keys.focus(); }
@@ -568,6 +587,16 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                // File name of the thumbnail under the mouse.
+                if root.strip-hover != "": Rectangle {
+                    y: canvas.height - self.height - 8px;
+                    height: 24px;
+                    width: hover-name.preferred-width + 20px;
+                    border-radius: 4px;
+                    background: #000000c8;
+                    hover-name := Text { text: root.strip-hover; color: white; font-size: 12px; }
+                }
+
                 if root.toast-text != "": Rectangle {
                     y: canvas.height - self.height - 18px;
                     height: 30px;
@@ -595,6 +624,70 @@ export component AppWindow inherits Window {
                                     BarButton { icon: Icons.close; danger: true; button-width: 44px; y: 6px; clicked => { root.close-window(); } }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // ---- Thumbnail strip ----
+            if root.toolbar-visible && root.strip-visible: strip := Rectangle {
+                height: 60px;
+                background: Theme.bar;
+                clip: true;
+                changed width => { root.strip-resized(self.width); }
+                init => { root.strip-resized(self.width); }
+                Rectangle { y: 0; height: 1px; background: Theme.line; }
+                TouchArea {
+                    scroll-event(e) => {
+                        // Wheel up/left scrolls back; either axis works.
+                        root.strip-scrolled((e.delta-y + e.delta-x) / -60px);
+                        accept
+                    }
+                }
+                for item in root.thumbs: Rectangle {
+                    x: item.x + 2px;
+                    y: 5px;
+                    width: root.strip-cell - 4px;
+                    height: 50px;
+                    border-radius: 4px;
+                    border-width: item.current ? 2px : 0px;
+                    border-color: Theme.accent;
+                    background: cell-touch.has-hover ? Theme.hover : transparent;
+                    if item.ready: Image {
+                        x: 3px;
+                        y: 3px;
+                        width: parent.width - 6px;
+                        height: parent.height - 6px;
+                        source: item.image;
+                        image-fit: contain;
+                        opacity: item.current ? 1.0 : 0.82;
+                    }
+                    if !item.ready: Rectangle {
+                        x: 8px;
+                        y: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height - 16px;
+                        border-radius: 3px;
+                        background: Theme.hover;
+                        Text {
+                            text: item.failed ? "!" : "";
+                            color: Theme.warn;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    cell-touch := TouchArea {
+                        clicked => { root.thumb-clicked(item.index); }
+                        changed has-hover => {
+                            if self.has-hover {
+                                root.strip-hover = item.name;
+                            } else if root.strip-hover == item.name {
+                                root.strip-hover = "";
+                            }
+                        }
+                        scroll-event(e) => {
+                            root.strip-scrolled((e.delta-y + e.delta-x) / -60px);
+                            accept
                         }
                     }
                 }
