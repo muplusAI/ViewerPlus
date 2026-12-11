@@ -60,8 +60,12 @@ cargo run --release -p viewerplus-core --example make_test_image -- 10000 10000 
 
 - 2026-12-11: 색 관리 1단계(ICC → sRGB, lcms2), JPEG 등의 EXIF 회전 정보 적용(세로 사진), F2 이름 바꾸기 입력창(한글 IME 확인용), 입력 위젯을 어두운 테마로. 보기용 회전·뒤집기(R/L/H/V, 도구 막대 버튼) — 사용자 요청으로 기본 기능. 이전/다음 버튼을 제목 표시줄에서 빼고, 이미지 영역 좌우 끝에 마우스를 올리면 나타나는 버튼으로 바꿈.
 - 2026-12-11: 색 관리 2단계 — 모니터 프로파일 읽기(Windows `GetICMProfileW`, macOS `CGDisplayCopyColorSpace`)와 변환, 모니터 이동 감지. 시험용 P3 프로파일 생성 예제(`make_test_profile`).
+- 2026-12-11 (M2 묶음 2): AVIF(rav1d, 8·10비트·투명), JPEG XL(jxl-oxide), SVG·SVGZ(resvg, 긴 변 2048px 이상으로 렌더링), HEIC(Windows WIC + 색 프로파일, macOS ImageIO; Linux는 다음 버전). Windows에서 HEVC 코덱이 없으면 안내와 Microsoft Store 버튼. 움직이는 GIF·APNG·WebP 재생(앞 3프레임 미리 디코딩, 256MB 안이면 모든 프레임 보관, 넘으면 흘려 읽기), Space 일시정지, `,` `.` 프레임 이동. 시험 이미지 13개와 정답 PNG 비교 검사(`crates/viewerplus-core/tests`). 최소 Rust 1.98(avif-decode 요구). 실행 파일 25.5MB → 32.5MB(Linux).
 
 ## 알려진 문제
+- AVIF 안의 ICC·회전 정보(irot/imir)는 아직 읽지 않습니다(sRGB로 간주). 움직이는 AVIF는 첫 장만 보입니다.
+- SVG는 고정 해상도로 한 번 그립니다. 크게 확대하면 흐려질 수 있습니다(확대 시 다시 그리기는 다음 단계).
+- HEIC: Windows·macOS 코드는 CI에서 컴파일만 확인했고 실제 기기 확인 전입니다.
 - 가상 화면(Xvfb)에서 휠 한 칸이 두 번 들어옵니다. 실제 마우스에서도 그런지 확인 필요.
 - Slint는 GPL-3.0 조건으로 사용합니다(프로젝트가 GPL-3.0-or-later이므로 앱 안 "Slint 사용" 표시 의무 없음).
 

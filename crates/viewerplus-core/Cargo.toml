@@ -14,6 +14,17 @@ image.workspace = true
 rawler = "0.8"
 lcms2 = "6.3"
 jpeg-decoder = { version = "0.3", default-features = false }
+avif-decode = { version = "3", default-features = false }
+jxl-oxide = { version = "0.12", features = ["image", "lcms2"] }
+resvg = "0.51"
 
 [lints]
 workspace = true
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_Imaging", "Win32_System_Com", "Win32_Foundation"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFDictionary", "CFString", "CFNumber", "CFData"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage", "CGColorSpace", "CGContext", "CGBitmapContext"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "objc2-core-graphics"] }

@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
+use viewerplus_core::anim::{AnimFrame, Player};
 use viewerplus_core::view::{self, PixelRect, Viewport};
-use viewerplus_core::{LoadedImage, Transform, ViewState, folder};
+use viewerplus_core::{DecodeError, LoadedImage, Pyramid, Transform, ViewState, folder};
 
 use loader::{LoadResult, Loader, Outcome};
 use settings::{Settings, WindowPlacement};
@@ -37,6 +38,13 @@ const CACHE_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
 /// Images read ahead in the paging direction, and behind it.
 const PREFETCH_AHEAD: usize = 2;
 const PREFETCH_BEHIND: usize = 1;
+/// Memory for keeping all frames of an animation; larger ones are streamed.
+const ANIMATION_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
+/// Retry interval while the next animation frame is still decoding.
+const FRAME_RETRY: Duration = Duration::from_millis(8);
+/// Microsoft Store page of the HEVC Video Extensions, which Windows needs to
+/// open HEIC photos (the HEIF Image Extensions are usually preinstalled).
+const HEVC_STORE_URL: &str = "ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7";
 
 #[derive(Default)]
 struct State {
@@ -70,6 +78,14 @@ struct State {
     watcher: Option<notify::RecommendedWatcher>,
     relist_timer: Option<slint::Timer>,
     slow_timer: Option<slint::Timer>,
+    /// Animation of the current image, if it has more than one frame.
+    player: Option<Player>,
+    /// Animation frame on screen; drawn instead of `current`'s pyramid.
+    frame: Option<Arc<AnimFrame>>,
+    anim_timer: Option<slint::Timer>,
+    anim_paused: bool,
+    /// Link behind the error screen's extra button (codec download).
+    error_url: Option<&'static str>,
 }
 
 thread_local! {
@@ -301,6 +317,24 @@ fn connect_callbacks(ui: &AppWindow) {
         ui.set_rename_text(display_name(&path).into());
         ui.set_rename_error("".into());
         ui.set_rename_open(true);
+    });
+
+    let w = ui.as_weak();
+    ui.on_toggle_animation(move || {
+        let Some(ui) = w.upgrade() else { return };
+        toggle_animation(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_step_frame(move |delta| {
+        let Some(ui) = w.upgrade() else { return };
+        step_frame(&ui, delta);
+    });
+
+    ui.on_error_action_clicked(move || {
+        if let Some(url) = STATE.with_borrow(|s| s.error_url) {
+            open_url(url);
+        }
     });
 
     let w = ui.as_weak();
@@ -686,7 +720,11 @@ fn on_loaded(ui: &AppWindow, result: LoadResult) {
                 ui.set_error_file(result.path.display().to_string().into());
                 ui.set_info_text("".into());
                 ui.set_zoom_text("".into());
-                ui.set_error_text(error.to_string().into());
+                let (text, action, url) = error_screen(&error);
+                ui.set_error_text(text.into());
+                ui.set_error_action(action.into());
+                stop_animation(ui);
+                STATE.with_borrow_mut(|s| s.error_url = url);
                 STATE.with_borrow(|s| {
                     ui.set_position_text(format_position(s.index, s.files.len()).into());
                     ui.set_can_page(s.files.len() > 1);
@@ -708,6 +746,8 @@ fn show_preview(ui: &AppWindow, path: &Path, preview: viewerplus_core::preview::
         color: viewerplus_core::color::ColorInfo::assumed_srgb(),
         decode_time: Duration::ZERO,
         pyramid_time: Duration::ZERO,
+        animated: false,
+        transforms: Vec::new(),
     });
     let requested_at = STATE.with_borrow(|s| s.requested_at);
     show(ui, img);
@@ -756,8 +796,10 @@ fn show(ui: &AppWindow, img: Arc<LoadedImage>) {
         ui.set_loading_slow(false);
     }
     ui.set_error_text("".into());
+    ui.set_error_action("".into());
     ui.set_file_name(display_name(&img.path).into());
     ui.set_has_image(true);
+    start_animation(ui, &img);
     refresh(ui);
     update_info(ui, switch_time);
     prefetch_neighbours();
@@ -801,10 +843,13 @@ fn refresh(ui: &AppWindow) {
         v.clamp(size, vp);
         s.view = Some(v);
 
-        let plan = view::plan(&img.pyramid.level_sizes(), &v, vp, s.uploaded);
+        // An animation frame replaces the still image (same size).
+        let frame = s.frame.clone();
+        let pyramid: &Pyramid = frame.as_ref().map_or(&img.pyramid, |f| &f.pyramid);
+        let plan = view::plan(&pyramid.level_sizes(), &v, vp, s.uploaded);
         if !plan.reuse {
             let c = plan.crop;
-            let bytes = img.pyramid.copy_rect(plan.level, c.x, c.y, c.w, c.h);
+            let bytes = pyramid.copy_rect(plan.level, c.x, c.y, c.w, c.h);
             let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&bytes, c.w, c.h);
             ui.set_picture(Image::from_rgba8(buffer));
             s.uploaded = Some((plan.level, c));
@@ -989,6 +1034,7 @@ fn transform_current(ui: &AppWindow, op: Transform) {
         let current = s.current.take()?;
         let mut img = (*current).clone();
         img.pyramid = current.pyramid.transformed(op);
+        img.transforms.push(op);
         let img = Arc::new(img);
         s.cache.retain(|c| c.path != img.path);
         s.cache.push(img.clone());
@@ -999,8 +1045,146 @@ fn transform_current(ui: &AppWindow, op: Transform) {
         Some(())
     });
     if changed.is_some() {
+        // Animations restart with the new rotation applied to every frame.
+        if let Some(img) = STATE.with_borrow(|s| s.current.clone()) {
+            start_animation(ui, &img);
+        }
         refresh(ui);
         update_info(ui, None);
+    }
+}
+
+/// Error screen text, extra button label and its link for a failed file.
+fn error_screen(error: &DecodeError) -> (String, &'static str, Option<&'static str>) {
+    match error {
+        DecodeError::CodecMissing(format) if cfg!(windows) => (
+            format!(
+                "{error}\nWindows에서 {format} 사진을 보려면 Microsoft Store의 'HEVC 비디오 확장'과 \
+                 'HEIF 이미지 확장'이 필요합니다. 설치한 뒤 다시 열어 주세요."
+            ),
+            "Microsoft Store에서 받기",
+            Some(HEVC_STORE_URL),
+        ),
+        DecodeError::PlatformUnsupported(_) => {
+            (format!("{error}\nLinux용 HEIC 지원(시스템 libheif)은 다음 버전에 들어갑니다."), "", None)
+        }
+        _ => (error.to_string(), "", None),
+    }
+}
+
+fn open_url(url: &str) {
+    #[cfg(windows)]
+    let result = std::process::Command::new("explorer").arg(url).spawn();
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(url).spawn();
+    if let Err(e) = result {
+        eprintln!("could not open {url}: {e}");
+    }
+}
+
+/// Starts playing `img` if it is animated, replacing any animation playing.
+fn start_animation(ui: &AppWindow, img: &LoadedImage) {
+    stop_animation(ui);
+    if !img.animated {
+        return;
+    }
+    let display = LOADER.with_borrow(|l| l.as_ref().and_then(Loader::display_profile));
+    let player = Player::start(&img.path, display, img.transforms.clone(), ANIMATION_BUDGET_BYTES);
+    STATE.with_borrow_mut(|s| {
+        s.player = Some(player);
+        s.anim_paused = false;
+    });
+    ui.set_animated(true);
+    ui.set_anim_paused(false);
+    ui.set_frame_text("1 / …".into());
+    schedule_frame(ui, Duration::ZERO);
+}
+
+fn stop_animation(ui: &AppWindow) {
+    STATE.with_borrow_mut(|s| {
+        s.player = None;
+        s.anim_timer = None;
+        if s.frame.take().is_some() {
+            s.uploaded = None;
+        }
+    });
+    ui.set_animated(false);
+}
+
+fn schedule_frame(ui: &AppWindow, after: Duration) {
+    let timer = slint::Timer::default();
+    let w = ui.as_weak();
+    timer.start(slint::TimerMode::SingleShot, after, move || {
+        if let Some(ui) = w.upgrade() {
+            next_frame(&ui);
+        }
+    });
+    STATE.with_borrow_mut(|s| s.anim_timer = Some(timer));
+}
+
+fn next_frame(ui: &AppWindow) {
+    let next = STATE.with_borrow_mut(|s| {
+        if s.anim_paused {
+            return None;
+        }
+        let player = s.player.as_mut()?;
+        Some(player.advance().ok_or(player.error().is_some()))
+    });
+    match next {
+        Some(Ok(frame)) => {
+            let delay = frame.delay;
+            show_frame(ui, frame);
+            schedule_frame(ui, delay);
+        }
+        // Still decoding: look again shortly.
+        Some(Err(false)) => schedule_frame(ui, FRAME_RETRY),
+        // The animation broke part-way: keep the frame on screen.
+        Some(Err(true)) | None => {}
+    }
+}
+
+fn show_frame(ui: &AppWindow, frame: Arc<AnimFrame>) {
+    let count = STATE.with_borrow_mut(|s| {
+        s.frame = Some(frame.clone());
+        s.uploaded = None;
+        s.player.as_ref().and_then(Player::frame_count)
+    });
+    let total = count.map_or("…".to_string(), |n| n.to_string());
+    ui.set_frame_text(format!("{} / {total}", frame.index + 1).into());
+    refresh(ui);
+}
+
+/// Space: pause or resume the animation (FR-ANIM-02).
+fn toggle_animation(ui: &AppWindow) {
+    let paused = STATE.with_borrow_mut(|s| {
+        s.anim_paused = !s.anim_paused;
+        s.anim_paused
+    });
+    ui.set_anim_paused(paused);
+    if paused {
+        STATE.with_borrow_mut(|s| s.anim_timer = None);
+    } else {
+        schedule_frame(ui, Duration::ZERO);
+    }
+}
+
+/// `,` and `.`: pause and step one frame back or forward.
+fn step_frame(ui: &AppWindow, delta: i32) {
+    STATE.with_borrow_mut(|s| {
+        s.anim_paused = true;
+        s.anim_timer = None;
+    });
+    ui.set_anim_paused(true);
+    let frame = STATE.with_borrow_mut(|s| {
+        let player = s.player.as_mut()?;
+        if delta < 0 { player.step_back() } else { player.advance() }
+    });
+    match frame {
+        Some(f) => show_frame(ui, f),
+        None if delta < 0 => toast(ui, "이 애니메이션은 커서 뒤로 넘길 수 없습니다 / Too large to step back"),
+        None => {}
     }
 }
 
