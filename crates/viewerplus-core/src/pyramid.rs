@@ -11,6 +11,15 @@ use image::RgbaImage;
 /// Levels stop being halved once both sides are at or below this size.
 const SMALLEST_LEVEL: u32 = 256;
 
+/// View-only rotation and flipping (requirement FR-EDIT-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transform {
+    RotateLeft,
+    RotateRight,
+    FlipHorizontal,
+    FlipVertical,
+}
+
 #[derive(Debug, Clone)]
 pub struct Pyramid {
     levels: Vec<RgbaImage>,
@@ -49,6 +58,20 @@ impl Pyramid {
     /// Sizes of all levels, largest first.
     pub fn level_sizes(&self) -> Vec<(u32, u32)> {
         self.levels.iter().map(|l| l.dimensions()).collect()
+    }
+
+    /// Returns a new pyramid with the full image rotated or flipped.
+    /// Used for view-only rotation; the file on disk is not changed.
+    pub fn transformed(&self, op: Transform) -> Self {
+        use image::imageops;
+        let full = &self.levels[0];
+        let out = match op {
+            Transform::RotateLeft => imageops::rotate270(full),
+            Transform::RotateRight => imageops::rotate90(full),
+            Transform::FlipHorizontal => imageops::flip_horizontal(full),
+            Transform::FlipVertical => imageops::flip_vertical(full),
+        };
+        Pyramid::build(out)
     }
 
     /// Copies a rectangle of a level into a tightly packed RGBA buffer.
@@ -132,6 +155,22 @@ mod tests {
         img.put_pixel(1, 1, image::Rgba([255, 255, 0, 255]));
         let half = halve(&img);
         assert_eq!(half.get_pixel(0, 0).0, [128, 128, 0, 255]);
+    }
+
+    #[test]
+    fn rotate_and_flip() {
+        let mut img = RgbaImage::new(3, 2);
+        img.put_pixel(0, 0, image::Rgba([9, 9, 9, 9]));
+        let p = Pyramid::build(img);
+        let right = p.transformed(Transform::RotateRight);
+        assert_eq!(right.level_sizes()[0], (2, 3));
+        assert_eq!(right.level(0).get_pixel(1, 0).0, [9, 9, 9, 9]);
+        let left = p.transformed(Transform::RotateLeft);
+        assert_eq!(left.level(0).get_pixel(0, 2).0, [9, 9, 9, 9]);
+        let back = right.transformed(Transform::RotateLeft);
+        assert_eq!(back.level(0), p.level(0));
+        assert_eq!(p.transformed(Transform::FlipHorizontal).level(0).get_pixel(2, 0).0, [9, 9, 9, 9]);
+        assert_eq!(p.transformed(Transform::FlipVertical).level(0).get_pixel(0, 1).0, [9, 9, 9, 9]);
     }
 
     #[test]

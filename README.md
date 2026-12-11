@@ -38,6 +38,9 @@ Rust(코어) + [Slint](https://slint.dev)(UI). UI 프레임워크는 2주 기술
 | + / − , 마우스 휠 | 확대 / 축소 |
 | 마우스 끌기 | 이동 |
 | ← → , PageUp/PageDown, Space | 이전 / 다음 이미지 |
+| R / L (또는 ] / [) | 오른쪽 / 왼쪽으로 90° 회전 (보기 전용) |
+| H / V | 좌우 / 상하 뒤집기 (보기 전용) |
+| F2 | 파일 이름 바꾸기 |
 | Tab | 도구 막대 숨기기(몰입 모드) |
 | F11 | 전체 화면 |
 
@@ -77,6 +80,9 @@ Rust core + [Slint](https://slint.dev) UI. The UI toolkit is confirmed after a t
 | + / −, mouse wheel | Zoom in / out |
 | Mouse drag | Pan |
 | ← →, PageUp/PageDown, Space | Previous / next image |
+| R / L (or ] / [) | Rotate right / left 90° (view only) |
+| H / V | Flip horizontal / vertical (view only) |
+| F2 | Rename file |
 | Tab | Hide toolbars (immersive mode) |
 | F11 | Full screen |
 
