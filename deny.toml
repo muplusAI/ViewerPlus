@@ -31,7 +31,9 @@ allow = [
     "Unlicense",
     "MPL-2.0",
     "OFL-1.1",
+    "LGPL-2.1-only",
     "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
     "LGPL-3.0-or-later",
     "GPL-2.0-or-later",
     "GPL-3.0-only",
@@ -40,6 +42,7 @@ allow = [
     "Ubuntu-font-1.0",
     "Bitstream-Vera",
 ]
+# LGPL-2.1/3.0 (e.g. rawler for camera RAW) are GPL-3.0 compatible.
 # Slint is offered under GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR
 # LicenseRef-Slint-Software-3.0; we use it under GPL-3.0-only (allowed above).
 
@@ -55,3 +58,10 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+# rawler declares the deprecated SPDX id "LGPL-2.1"; its LICENSE file is the
+# GNU LGPL version 2.1.
+[[licenses.clarify]]
+crate = "rawler"
+expression = "LGPL-2.1-only"
+license-files = []

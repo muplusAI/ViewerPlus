@@ -42,6 +42,7 @@ pub enum DecodeError {
     Io(std::io::Error),
     UnknownFormat,
     Image(image::ImageError),
+    Raw(String),
 }
 
 impl fmt::Display for DecodeError {
@@ -52,6 +53,7 @@ impl fmt::Display for DecodeError {
                 write!(f, "지원하지 않는 형식입니다 / Unsupported format")
             }
             DecodeError::Image(e) => write!(f, "이미지를 해석할 수 없습니다 / Cannot decode image: {e}"),
+            DecodeError::Raw(e) => write!(f, "RAW 파일을 열 수 없습니다 / Cannot open RAW file: {e}"),
         }
     }
 }
@@ -65,6 +67,15 @@ const MAX_ALLOC: u64 = 4 * 1024 * 1024 * 1024;
 pub fn load_image(path: &Path) -> Result<LoadedImage, DecodeError> {
     let file_size = std::fs::metadata(path).map_err(DecodeError::Io)?.len();
     let started = Instant::now();
+    if crate::raw::is_raw(path) {
+        let (decoded, kind) = crate::raw::decode_raw(path).map_err(DecodeError::Raw)?;
+        let ext = path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
+        let note = match kind {
+            crate::raw::RawSourceKind::EmbeddedPreview => "내장 미리보기",
+            crate::raw::RawSourceKind::Developed => "현상",
+        };
+        return Ok(finish(path, format!("RAW {ext} ({note})"), file_size, decoded.into_rgba8(), started));
+    }
     let mut reader =
         ImageReader::open(path).map_err(DecodeError::Io)?.with_guessed_format().map_err(DecodeError::Io)?;
     let format = reader.format().ok_or(DecodeError::UnknownFormat)?;
@@ -72,19 +83,19 @@ pub fn load_image(path: &Path) -> Result<LoadedImage, DecodeError> {
     limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
     let decoded = reader.decode().map_err(DecodeError::Image)?;
-    let rgba = decoded.into_rgba8();
-    let decode_time = started.elapsed();
+    Ok(finish(path, format!("{format:?}").to_uppercase(), file_size, decoded.into_rgba8(), started))
+}
 
+fn finish(
+    path: &Path,
+    format: String,
+    file_size: u64,
+    rgba: image::RgbaImage,
+    started: Instant,
+) -> LoadedImage {
+    let decode_time = started.elapsed();
     let started = Instant::now();
     let pyramid = Pyramid::build(rgba);
     let pyramid_time = started.elapsed();
-
-    Ok(LoadedImage {
-        path: path.to_path_buf(),
-        format: format!("{format:?}").to_uppercase(),
-        file_size,
-        pyramid,
-        decode_time,
-        pyramid_time,
-    })
+    LoadedImage { path: path.to_path_buf(), format, file_size, pyramid, decode_time, pyramid_time }
 }

@@ -12,9 +12,11 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &[
 ];
 
 pub fn is_supported(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| SUPPORTED_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+    crate::raw::is_raw(path)
+        || path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| SUPPORTED_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Returns the supported images in the folder of `file`, sorted the way a
@@ -104,6 +106,7 @@ mod tests {
     fn supported_extensions_ignore_case() {
         assert!(is_supported(Path::new("photo.JPG")));
         assert!(is_supported(Path::new("사진.webp")));
+        assert!(is_supported(Path::new("IMG_0001.DNG")));
         assert!(!is_supported(Path::new("notes.txt")));
         assert!(!is_supported(Path::new("noext")));
     }

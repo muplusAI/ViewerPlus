@@ -14,6 +14,7 @@
 
 ### 무엇을 만드나요
 - Windows 10 이상, macOS, Linux에서 동작하는 빠르고 가벼운 이미지 뷰어
+- 카메라 RAW(DNG, CR2/CR3, NEF, ARW, RAF 등)를 기본으로 엽니다
 - JPEG, PNG, GIF, WebP, AVIF, JPEG XL, SVG, TIFF 등 로열티 없는 형식은 앱에 내장한 디코더로 열고, HEIC처럼 특허 문제가 있는 형식은 운영체제 코덱으로 엽니다
 - 이후 버전에서 디자이너·검수 작업을 위한 비교·픽셀 검사 기능을 같은 무료 앱에 넣습니다
 - 회사를 포함해 누구나 무료로 쓰는 완전한 오픈소스이며, 후원으로 운영합니다
@@ -52,6 +53,7 @@ Rust(코어) + [Slint](https://slint.dev)(UI). UI 프레임워크는 2주 기술
 
 ### What it is
 - A fast, lightweight image viewer for Windows 10+, macOS and Linux
+- Camera RAW files (DNG, CR2/CR3, NEF, ARW, RAF, …) open out of the box
 - Royalty-free formats (JPEG, PNG, GIF, WebP, AVIF, JPEG XL, SVG, TIFF, …) are decoded by built-in decoders; patent-encumbered formats such as HEIC are opened through the operating system's codecs
 - Later versions add compare and pixel-inspection tools for designers and reviewers, in the same free app
 - Fully open source and free for everyone, including companies; funded by donations
