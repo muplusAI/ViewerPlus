@@ -10,10 +10,12 @@
 pub mod color;
 pub mod decode;
 pub mod folder;
+pub mod preview;
 pub mod pyramid;
 pub mod raw;
 pub mod view;
 
+pub use color::DisplayProfile;
 pub use decode::{DecodeError, LoadedImage, load_image};
 pub use folder::{is_supported, sibling_images};
 pub use pyramid::{Pyramid, Transform};

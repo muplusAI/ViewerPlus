@@ -55,6 +55,11 @@ impl Pyramid {
         &self.levels[index.min(self.levels.len() - 1)]
     }
 
+    /// Memory used by all levels, in bytes.
+    pub fn memory_bytes(&self) -> u64 {
+        self.levels.iter().map(|l| l.as_raw().len() as u64).sum()
+    }
+
     /// Sizes of all levels, largest first.
     pub fn level_sizes(&self) -> Vec<(u32, u32)> {
         self.levels.iter().map(|l| l.dimensions()).collect()

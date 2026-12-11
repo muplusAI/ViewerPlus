@@ -155,6 +155,13 @@ export component AppWindow inherits Window {
     in property <bool> has-image;
     // More than one image in the folder, so previous/next make sense.
     in property <bool> can-page;
+    // 0 checkerboard, 1 black, 2 gray, 3 white (FR-VIEW-05)
+    in property <int> background-mode;
+    // Short notice shown at the bottom of the image area, e.g. "배경: 흰색".
+    in property <string> toast-text;
+    in property <string> error-file;
+    // The requested image has been decoding for over 10 seconds (NFR-SEC-02).
+    in property <bool> loading-slow;
     in property <bool> loading;
     in property <bool> is-maximized;
     in property <bool> mac-style;
@@ -181,6 +188,11 @@ export component AppWindow inherits Window {
     callback close-window();
     callback start-resize(int);
     callback rename-requested();
+    callback arrow-key(int, int);
+    callback first-image();
+    callback last-image();
+    callback cycle-background();
+    callback toggle-keep-zoom();
     // 0 rotate left, 1 rotate right, 2 flip horizontal, 3 flip vertical
     callback transform-image(int);
     callback rename-confirmed(string);
@@ -208,12 +220,32 @@ export component AppWindow inherits Window {
                 root.zoom-by(0.8, canvas.width / 2, canvas.height / 2);
                 return accept;
             }
-            if event.text == Key.RightArrow || event.text == Key.PageDown || event.text == " " {
+            // Arrow keys pan when the image is larger than the window, and
+            // page otherwise (decided in Rust, FR-VIEW-02).
+            if event.text == Key.RightArrow { root.arrow-key(1, 0); return accept; }
+            if event.text == Key.LeftArrow { root.arrow-key(-1, 0); return accept; }
+            if event.text == Key.DownArrow { root.arrow-key(0, 1); return accept; }
+            if event.text == Key.UpArrow { root.arrow-key(0, -1); return accept; }
+            if event.text == Key.PageDown || event.text == " " {
                 root.next-image();
                 return accept;
             }
-            if event.text == Key.LeftArrow || event.text == Key.PageUp || event.text == Key.Backspace {
+            if event.text == Key.PageUp || event.text == Key.Backspace {
                 root.previous-image();
+                return accept;
+            }
+            if event.text == Key.Home { root.first-image(); return accept; }
+            if event.text == Key.End { root.last-image(); return accept; }
+            if event.text == Key.Return && !root.rename-open {
+                root.toggle-fullscreen();
+                return accept;
+            }
+            if !root.rename-open && (event.text == "b" || event.text == "B") {
+                root.cycle-background();
+                return accept;
+            }
+            if !root.rename-open && (event.text == "k" || event.text == "K") {
+                root.toggle-keep-zoom();
                 return accept;
             }
             if !root.rename-open && (event.text == "r" || event.text == "R") && event.modifiers.shift {
@@ -369,12 +401,12 @@ export component AppWindow inherits Window {
 
             // ---- Image canvas ----
             canvas := Rectangle {
-                background: Theme.canvas;
+                background: root.background-mode == 1 ? #000000 : root.background-mode == 2 ? #6b6e75 : root.background-mode == 3 ? #ffffff : Theme.canvas;
                 clip: true;
                 changed width => { root.canvas-resized(); }
                 changed height => { root.canvas-resized(); }
 
-                if root.has-image: Image {
+                if root.has-image && root.background-mode == 0: Image {
                     x: max(root.img-x, 0px);
                     y: max(root.img-y, 0px);
                     width: min(root.img-x + root.img-width, canvas.width) - self.x;
@@ -414,7 +446,7 @@ export component AppWindow inherits Window {
                             canvas.last-y = self.mouse-y;
                         }
                     }
-                    double-clicked => { root.zoom-fit(); }
+                    double-clicked => { root.toggle-fullscreen(); }
                     scroll-event(e) => {
                         if e.delta-y > 0 {
                             root.zoom-by(1.25, self.mouse-x, self.mouse-y);
@@ -445,22 +477,86 @@ export component AppWindow inherits Window {
                     clicked => { root.next-image(); }
                 }
 
-                // Start screen / error / loading
-                if !root.has-image || root.error-text != "": VerticalLayout {
+                // Start screen / loading
+                if !root.has-image && root.error-text == "": VerticalLayout {
                     alignment: center;
                     spacing: 10px;
                     Text {
-                        text: root.loading ? "여는 중… / Opening…" : (root.error-text != "" ? root.error-text : "이미지를 끌어다 놓거나 열기 (Ctrl+O)");
-                        color: root.error-text != "" ? Theme.warn : Theme.fg;
+                        text: root.loading ? "여는 중… / Opening…" : "이미지를 끌어다 놓거나 열기 (Ctrl+O)";
+                        color: root.background-mode == 3 ? #1d2026 : Theme.fg;
                         font-size: 15px;
                         horizontal-alignment: center;
-                        wrap: word-wrap;
                     }
-                    if !root.loading && root.error-text == "": Text {
+                    if !root.loading: Text {
                         text: "Drop an image here or press Ctrl+O";
                         color: Theme.muted;
                         horizontal-alignment: center;
                     }
+                }
+
+                // Error screen (FR-OPEN-05): what failed, and a way to move on.
+                if root.error-text != "": Rectangle {
+                    width: min(520px, canvas.width - 40px);
+                    height: 190px;
+                    border-radius: 10px;
+                    background: Theme.bar;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle {
+                                width: 26px;
+                                height: 26px;
+                                border-radius: 13px;
+                                background: Theme.warn;
+                                Text { text: "!"; color: #1a0d00; font-weight: 800; font-size: 15px; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            Text {
+                                text: "이 파일을 열 수 없습니다 / Cannot open this file";
+                                color: Theme.fg;
+                                font-size: 15px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text { text: root.error-file; color: Theme.fg; overflow: elide; }
+                        Text { text: root.error-text; color: Theme.muted; wrap: word-wrap; font-size: 12px; }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 8px;
+                            Button { text: "다른 파일 열기"; clicked => { root.open-file(); } }
+                            if root.can-page: Button { text: "다음 파일 →"; primary: true; clicked => { root.next-image(); } }
+                        }
+                    }
+                }
+
+                if root.loading-slow: Rectangle {
+                    y: canvas.height - self.height - 56px;
+                    height: 40px;
+                    width: slow-row.preferred-width + 24px;
+                    border-radius: 8px;
+                    background: Theme.bar;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    slow-row := HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 6px;
+                        spacing: 10px;
+                        Text { text: "이 파일은 여는 데 오래 걸리고 있습니다"; color: Theme.fg; vertical-alignment: center; }
+                        Button { text: "건너뛰기 →"; clicked => { root.next-image(); } }
+                    }
+                }
+
+                if root.toast-text != "": Rectangle {
+                    y: canvas.height - self.height - 18px;
+                    height: 30px;
+                    width: toast.preferred-width + 28px;
+                    border-radius: 15px;
+                    background: #000000c0;
+                    toast := Text { text: root.toast-text; color: white; }
                 }
 
                 // In immersive mode, show the window buttons when hovering the top edge.

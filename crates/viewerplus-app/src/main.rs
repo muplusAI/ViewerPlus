@@ -12,7 +12,9 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod display;
 mod loader;
+mod settings;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -24,12 +26,17 @@ use slint::{ComponentHandle, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 use viewerplus_core::view::{self, PixelRect, Viewport};
 use viewerplus_core::{LoadedImage, Transform, ViewState, folder};
 
-use loader::{LoadResult, Loader};
+use loader::{LoadResult, Loader, Outcome};
+use settings::{Settings, WindowPlacement};
 
 slint::include_modules!();
 
-/// How many decoded images to keep around (current one plus neighbours).
-const CACHE_SIZE: usize = 3;
+/// Memory budget for decoded images kept for paging (NFR-PERF-05). The
+/// current image is always kept, even when it alone is larger.
+const CACHE_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
+/// Images read ahead in the paging direction, and behind it.
+const PREFETCH_AHEAD: usize = 2;
+const PREFETCH_BEHIND: usize = 1;
 
 #[derive(Default)]
 struct State {
@@ -46,6 +53,23 @@ struct State {
     cache: Vec<Arc<LoadedImage>>,
     /// When the user asked for `wanted`, for the "next image" timing.
     requested_at: Option<Instant>,
+    /// Monitor the profile was last read for (see `check_display`).
+    monitor_key: Option<String>,
+    settings: Settings,
+    /// Last paging direction, so prefetching reads ahead the right way.
+    direction: isize,
+    /// Zoom carried to the next image when "keep zoom" is on.
+    carried_zoom: Option<f32>,
+    toast_timer: Option<slint::Timer>,
+    /// Set while a quick preview stands in for `current`: (path, how many
+    /// times larger the full image is).
+    preview_of: Option<(PathBuf, f32)>,
+    /// Folder being shown, and a counter so stale listings are ignored.
+    folder: Option<PathBuf>,
+    folder_generation: u64,
+    watcher: Option<notify::RecommendedWatcher>,
+    relist_timer: Option<slint::Timer>,
+    slow_timer: Option<slint::Timer>,
 }
 
 thread_local! {
@@ -74,9 +98,19 @@ fn main() -> Result<(), slint::PlatformError> {
     let started = Instant::now();
     let options = parse_args();
 
+    let settings = Settings::load();
     let ui = AppWindow::new()?;
     ui.set_mac_style(cfg!(target_os = "macos"));
     ui.set_checker(checkerboard());
+    ui.set_background_mode(settings.background.ui_index());
+    ui.set_toolbar_visible(settings.toolbar_visible);
+    if let Some(p) = settings.window {
+        ui.window().set_size(slint::PhysicalSize::new(p.width.max(480), p.height.max(320)));
+    }
+    STATE.with_borrow_mut(|s| {
+        s.settings = settings;
+        s.direction = 1;
+    });
 
     let weak = ui.as_weak();
     LOADER.with(|l| {
@@ -91,12 +125,22 @@ fn main() -> Result<(), slint::PlatformError> {
     install_window_hooks(&ui);
     install_frame_hooks(&ui, started, options.startup_bench);
 
-    if let Some(file) = options.file {
-        open_path(&ui, &file);
-    } else if options.startup_bench {
+    if options.file.is_none() && options.startup_bench {
         eprintln!("--startup-bench needs an image path");
         std::process::exit(2);
     }
+    // Open the first image once the event loop runs, so that the monitor
+    // profile is known before it is decoded.
+    let w = ui.as_weak();
+    let file = options.file;
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        let Some(ui) = w.upgrade() else { return };
+        restore_window_position(&ui);
+        check_display(&ui);
+        if let Some(file) = &file {
+            open_path(&ui, file);
+        }
+    });
 
     ui.run()
 }
@@ -186,8 +230,56 @@ fn connect_callbacks(ui: &AppWindow) {
         }
     });
 
-    ui.on_close_window(|| {
+    let w = ui.as_weak();
+    ui.on_close_window(move || {
+        if let Some(ui) = w.upgrade() {
+            save_settings(&ui);
+        }
         let _ = slint::quit_event_loop();
+    });
+
+    let w = ui.as_weak();
+    ui.on_arrow_key(move |dx, dy| {
+        if let Some(ui) = w.upgrade() {
+            arrow_key(&ui, dx, dy);
+        }
+    });
+
+    let w = ui.as_weak();
+    ui.on_first_image(move || {
+        if let Some(ui) = w.upgrade() {
+            jump(&ui, Jump::First);
+        }
+    });
+
+    let w = ui.as_weak();
+    ui.on_last_image(move || {
+        if let Some(ui) = w.upgrade() {
+            jump(&ui, Jump::Last);
+        }
+    });
+
+    let w = ui.as_weak();
+    ui.on_cycle_background(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let background = STATE.with_borrow_mut(|s| {
+            s.settings.background = s.settings.background.next();
+            s.settings.save();
+            s.settings.background
+        });
+        ui.set_background_mode(background.ui_index());
+        toast(&ui, background.label());
+    });
+
+    let w = ui.as_weak();
+    ui.on_toggle_keep_zoom(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let on = STATE.with_borrow_mut(|s| {
+            s.settings.keep_zoom = !s.settings.keep_zoom;
+            s.settings.save();
+            s.settings.keep_zoom
+        });
+        toast(&ui, if on { "다음 사진에서 배율 유지" } else { "다음 사진은 화면에 맞춤" });
     });
 
     let w = ui.as_weak();
@@ -254,12 +346,17 @@ fn install_window_hooks(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return EventResult::Propagate };
         match event {
             winit::event::WindowEvent::DroppedFile(path) => open_path(&ui, path),
+            winit::event::WindowEvent::CloseRequested => save_settings(&ui),
             winit::event::WindowEvent::Resized(_) => {
                 let maximized = window.is_maximized();
                 if ui.get_is_maximized() != maximized {
                     ui.set_is_maximized(maximized);
                 }
+                check_display(&ui);
             }
+            winit::event::WindowEvent::Moved(_)
+            | winit::event::WindowEvent::ScaleFactorChanged { .. }
+            | winit::event::WindowEvent::Focused(true) => check_display(&ui),
             _ => {}
         }
         EventResult::Propagate
@@ -326,28 +423,201 @@ fn install_frame_hooks(ui: &AppWindow, started: Instant, startup_bench: bool) {
     }
 }
 
-/// Opens a file the user picked or dropped, and lists its folder for paging.
+/// Re-reads the monitor profile when the window is on a different monitor
+/// than before, and re-decodes the current image if the profile changed.
+fn check_display(ui: &AppWindow) {
+    let monitor = ui.window().with_winit_window(|w| w.current_monitor()).flatten();
+    let key = monitor.as_ref().map_or_else(|| "unknown".to_string(), display::monitor_key);
+    let changed = STATE.with_borrow_mut(|s| {
+        if s.monitor_key.as_deref() == Some(key.as_str()) {
+            return false;
+        }
+        let first = s.monitor_key.is_none();
+        s.monitor_key = Some(key);
+        !first || s.current.is_some()
+    });
+    let profile = display::profile_for(monitor.as_ref());
+    let previous = LOADER.with_borrow(|l| {
+        l.as_ref().map(|l| {
+            let old = l.display_profile();
+            l.set_display_profile(profile.clone());
+            old
+        })
+    });
+    if changed && previous.flatten() != profile {
+        // Colours depend on the monitor: drop decoded images and reload.
+        let current = STATE.with_borrow_mut(|s| {
+            s.cache.clear();
+            s.current.as_ref().map(|c| c.path.clone())
+        });
+        if let Some(path) = current {
+            request(ui, path);
+        }
+    }
+}
+
+/// Opens a file the user picked or dropped. The image is requested at once;
+/// the folder is listed in the background (FR-OPEN-02) and watched for
+/// changes made by other programs (FR-NAV-04).
 fn open_path(ui: &AppWindow, path: &Path) {
-    let (files, index) = folder::sibling_images(path);
-    STATE.with_borrow_mut(|s| {
-        s.files = files;
-        s.index = index;
+    let dir = folder::folder_of(path);
+    let generation = STATE.with_borrow_mut(|s| {
+        s.files = vec![path.to_path_buf()];
+        s.index = 0;
+        s.folder_generation += 1;
+        if s.folder.as_deref() != Some(dir.as_path()) {
+            s.watcher = watch_folder(ui, &dir);
+            s.folder = Some(dir.clone());
+        }
+        s.folder_generation
     });
     request(ui, path.to_path_buf());
+    list_in_background(ui, dir, generation);
+}
+
+fn list_in_background(ui: &AppWindow, dir: PathBuf, generation: u64) {
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let files = folder::list_folder(&dir);
+        let _ = w.upgrade_in_event_loop(move |ui| apply_listing(&ui, generation, files));
+    });
+}
+
+/// Installs a folder listing, keeping the current image selected.
+fn apply_listing(ui: &AppWindow, generation: u64, files: Vec<PathBuf>) {
+    let changed = STATE.with_borrow_mut(|s| {
+        if generation != s.folder_generation {
+            return false;
+        }
+        let current = s.wanted.clone().or_else(|| s.current.as_ref().map(|c| c.path.clone()));
+        if let Some(current) = current {
+            s.index = match folder::position_in(&files, &current) {
+                Some(i) => i,
+                // The current file was deleted: stay on it, and let the next
+                // step land on its neighbour.
+                None => folder::insertion_point(&files, &current).min(files.len().saturating_sub(1)),
+            };
+        }
+        if files.is_empty() {
+            return false;
+        }
+        s.files = files;
+        true
+    });
+    if changed {
+        update_info(ui, None);
+        prefetch_neighbours();
+    }
+}
+
+/// Watches `dir`; changes are batched for 300 ms, then the folder is listed again.
+fn watch_folder(ui: &AppWindow, dir: &Path) -> Option<notify::RecommendedWatcher> {
+    use notify::Watcher;
+    let w = ui.as_weak();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let Ok(event) = event else { return };
+        if event.kind.is_access() || !event.paths.iter().any(|p| folder::is_supported(p)) {
+            return;
+        }
+        let _ = w.upgrade_in_event_loop(schedule_relist);
+    })
+    .ok()?;
+    watcher.watch(dir, notify::RecursiveMode::NonRecursive).ok()?;
+    Some(watcher)
+}
+
+fn schedule_relist(ui: AppWindow) {
+    let timer = slint::Timer::default();
+    let w = ui.as_weak();
+    timer.start(slint::TimerMode::SingleShot, Duration::from_millis(300), move || {
+        let Some(ui) = w.upgrade() else { return };
+        let job = STATE.with_borrow_mut(|s| {
+            s.folder_generation += 1;
+            s.folder.clone().map(|d| (d, s.folder_generation))
+        });
+        if let Some((dir, generation)) = job {
+            list_in_background(&ui, dir, generation);
+        }
+    });
+    STATE.with_borrow_mut(|s| s.relist_timer = Some(timer));
 }
 
 /// Moves to the next (`1`) or previous (`-1`) image in the folder.
 fn step(ui: &AppWindow, delta: isize) {
     let target = STATE.with_borrow_mut(|s| {
         if s.files.len() < 2 {
-            return None;
+            return Err(None);
         }
         let len = s.files.len() as isize;
-        s.index = (s.index as isize + delta).rem_euclid(len) as usize;
-        Some(s.files[s.index].clone())
+        let next = s.index as isize + delta;
+        if !s.settings.wrap_around && !(0..len).contains(&next) {
+            return Err(Some(if delta > 0 { "마지막 사진입니다" } else { "첫 사진입니다" }));
+        }
+        s.index = next.rem_euclid(len) as usize;
+        s.direction = delta.signum();
+        Ok(s.files[s.index].clone())
+    });
+    match target {
+        Ok(path) => {
+            carry_zoom();
+            request(ui, path);
+        }
+        Err(Some(message)) => toast(ui, message),
+        Err(None) => {}
+    }
+}
+
+enum Jump {
+    First,
+    Last,
+}
+
+/// Home / End (FR-NAV-01).
+fn jump(ui: &AppWindow, to: Jump) {
+    let target = STATE.with_borrow_mut(|s| {
+        if s.files.is_empty() {
+            return None;
+        }
+        let (index, direction) = match to {
+            Jump::First => (0, 1),
+            Jump::Last => (s.files.len() - 1, -1),
+        };
+        if index == s.index && s.current.is_some() {
+            return None;
+        }
+        s.index = index;
+        s.direction = direction;
+        Some(s.files[index].clone())
     });
     if let Some(path) = target {
+        carry_zoom();
         request(ui, path);
+    }
+}
+
+/// Remembers the current zoom for the next image when "keep zoom" is on.
+fn carry_zoom() {
+    STATE.with_borrow_mut(|s| {
+        s.carried_zoom = if s.settings.keep_zoom && !s.fit_mode { s.view.map(|v| v.zoom) } else { None };
+    });
+}
+
+/// Arrow keys pan by a tenth of the window when the image does not fit in
+/// that direction; left/right page through the folder otherwise.
+fn arrow_key(ui: &AppWindow, dx: i32, dy: i32) {
+    let vp = viewport(ui);
+    let overflow = STATE.with_borrow(|s| {
+        let (Some(img), Some(v)) = (&s.current, s.view) else { return (false, false) };
+        let r = v.image_rect((img.width(), img.height()), vp);
+        (r.w > vp.width + 0.5, r.h > vp.height + 0.5)
+    });
+    if dx != 0 && !overflow.0 {
+        step(ui, dx as isize);
+        return;
+    }
+    if (dx != 0 && overflow.0) || (dy != 0 && overflow.1) {
+        let (px, py) = (-(dx as f32) * vp.width * 0.1, -(dy as f32) * vp.height * 0.1);
+        change_view(ui, |v, img, vp| v.pan_by(px, py, img, vp));
     }
 }
 
@@ -362,14 +632,41 @@ fn request(ui: &AppWindow, path: PathBuf) {
         Some(img) => show(ui, img),
         None => {
             ui.set_loading(!ui.get_has_image());
-            LOADER.with_borrow(|l| l.as_ref().map(|l| l.load_now(path)));
+            LOADER.with_borrow(|l| l.as_ref().map(|l| l.load_now(path.clone())));
+            start_slow_timer(ui, path);
         }
     }
 }
 
+/// After 10 seconds without the requested image, offer to skip it. The
+/// decode keeps running in the background; skipping just moves on.
+fn start_slow_timer(ui: &AppWindow, path: PathBuf) {
+    ui.set_loading_slow(false);
+    let timer = slint::Timer::default();
+    let w = ui.as_weak();
+    timer.start(slint::TimerMode::SingleShot, Duration::from_secs(10), move || {
+        let Some(ui) = w.upgrade() else { return };
+        let still_waiting = STATE.with_borrow(|s| {
+            s.wanted.as_deref() == Some(path.as_path())
+                && s.current.as_ref().is_none_or(|c| c.path != path || s.preview_of.is_some())
+        });
+        ui.set_loading_slow(still_waiting);
+    });
+    STATE.with_borrow_mut(|s| s.slow_timer = Some(timer));
+}
+
 fn on_loaded(ui: &AppWindow, result: LoadResult) {
     let wanted = STATE.with_borrow(|s| s.wanted.clone());
-    match result.image {
+    let image = match result.outcome {
+        Outcome::Preview(preview) => {
+            if wanted.as_deref() == Some(result.path.as_path()) {
+                show_preview(ui, &result.path, preview);
+            }
+            return;
+        }
+        Outcome::Full(image) => image,
+    };
+    match image {
         Ok(img) => {
             let img = Arc::new(img);
             STATE.with_borrow_mut(|s| {
@@ -383,24 +680,81 @@ fn on_loaded(ui: &AppWindow, result: LoadResult) {
         Err(error) => {
             if wanted.as_deref() == Some(result.path.as_path()) {
                 ui.set_loading(false);
+                ui.set_loading_slow(false);
                 ui.set_has_image(false);
                 ui.set_file_name(display_name(&result.path).into());
+                ui.set_error_file(result.path.display().to_string().into());
+                ui.set_info_text("".into());
+                ui.set_zoom_text("".into());
                 ui.set_error_text(error.to_string().into());
+                STATE.with_borrow(|s| {
+                    ui.set_position_text(format_position(s.index, s.files.len()).into());
+                    ui.set_can_page(s.files.len() > 1);
+                });
                 STATE.with_borrow_mut(|s| s.current = None);
             }
         }
     }
 }
 
+/// Shows a quick low-resolution preview until the full image arrives.
+fn show_preview(ui: &AppWindow, path: &Path, preview: viewerplus_core::preview::Preview) {
+    let scale = preview.full_size.0 as f32 / preview.pyramid.width().max(1) as f32;
+    let img = Arc::new(LoadedImage {
+        path: path.to_path_buf(),
+        format: "미리보기 · 원본 여는 중…".into(),
+        file_size: std::fs::metadata(path).map_or(0, |m| m.len()),
+        pyramid: preview.pyramid,
+        color: viewerplus_core::color::ColorInfo::assumed_srgb(),
+        decode_time: Duration::ZERO,
+        pyramid_time: Duration::ZERO,
+    });
+    let requested_at = STATE.with_borrow(|s| s.requested_at);
+    show(ui, img);
+    STATE.with_borrow_mut(|s| {
+        s.preview_of = Some((path.to_path_buf(), scale));
+        // Keep timing the switch until the real image is on screen.
+        s.requested_at = requested_at;
+    });
+    ui.set_info_text(
+        format!("{} × {} · 미리보기 · 원본 여는 중…", preview.full_size.0, preview.full_size.1).into(),
+    );
+}
+
 fn show(ui: &AppWindow, img: Arc<LoadedImage>) {
     let switch_time = STATE.with_borrow_mut(|s| {
+        // Replacing a preview of the same file: keep what the user did with
+        // it, scaled to full-image coordinates.
+        let from_preview = match s.preview_of.take() {
+            Some((path, k)) if path == img.path && !s.fit_mode => {
+                s.view.map(|v| ViewState { zoom: v.zoom / k, cx: v.cx * k, cy: v.cy * k })
+            }
+            _ => None,
+        };
         s.current = Some(img.clone());
-        s.view = None;
         s.uploaded = None;
-        s.fit_mode = true;
+        if let Some(v) = from_preview {
+            s.view = Some(v);
+            s.fit_mode = false;
+            return s.requested_at.take().map(|t| t.elapsed());
+        }
+        match s.carried_zoom.take() {
+            Some(zoom) => {
+                s.view =
+                    Some(ViewState { zoom, cx: img.width() as f32 / 2.0, cy: img.height() as f32 / 2.0 });
+                s.fit_mode = false;
+            }
+            None => {
+                s.view = None;
+                s.fit_mode = true;
+            }
+        }
         s.requested_at.take().map(|t| t.elapsed())
     });
     ui.set_loading(false);
+    if STATE.with_borrow(|s| s.preview_of.is_none()) {
+        ui.set_loading_slow(false);
+    }
     ui.set_error_text("".into());
     ui.set_file_name(display_name(&img.path).into());
     ui.set_has_image(true);
@@ -485,30 +839,42 @@ fn update_info(ui: &AppWindow, switch_time: Option<Duration>) {
             info.push_str(&format!(" · 전환 {} ms", t.as_millis()));
         }
         ui.set_info_text(info.into());
-        let position =
-            if s.files.len() > 1 { format!("{} / {}", s.index + 1, s.files.len()) } else { String::new() };
-        ui.set_position_text(position.into());
+        ui.set_position_text(format_position(s.index, s.files.len()).into());
         ui.set_can_page(s.files.len() > 1);
     });
 }
 
-/// Decodes the previous and next images in the background and drops cached
-/// images that are no longer next to the current one.
+/// Reads ahead two images in the paging direction and one behind, and drops
+/// cached images that are no longer near or that exceed the memory budget.
 fn prefetch_neighbours() {
     let todo = STATE.with_borrow_mut(|s| {
         if s.files.is_empty() {
             return Vec::new();
         }
-        let len = s.files.len();
-        let near: Vec<PathBuf> = [s.index, (s.index + 1) % len, (s.index + len - 1) % len]
-            .into_iter()
-            .map(|i| s.files[i].clone())
-            .collect();
-        s.cache.retain(|img| near.contains(&img.path));
-        while s.cache.len() > CACHE_SIZE {
-            s.cache.remove(0);
-        }
-        near.into_iter().skip(1).filter(|p| !s.cache.iter().any(|img| &img.path == p)).collect()
+        let near = neighbour_indices(s.index, s.files.len(), s.direction, s.settings.wrap_around);
+        let near: Vec<PathBuf> = near.into_iter().map(|i| s.files[i].clone()).collect();
+        let current = s.current.as_ref().map(|c| c.path.clone());
+        // Keep in order of importance: current, then nearest neighbours.
+        s.cache.retain(|img| near.contains(&img.path) || Some(&img.path) == current.as_ref());
+        s.cache.sort_by_key(|img| near.iter().position(|p| p == &img.path).unwrap_or(0));
+        let mut used = 0u64;
+        s.cache.retain(|img| {
+            used += img.pyramid.memory_bytes();
+            used <= CACHE_BUDGET_BYTES || Some(&img.path) == current.as_ref()
+        });
+        let mut budget_left = CACHE_BUDGET_BYTES.saturating_sub(used);
+        near.into_iter()
+            .skip(1)
+            .filter(|p| !s.cache.iter().any(|img| &img.path == p))
+            .take_while(|p| {
+                // Rough guess from file size so a folder of huge images does
+                // not prefetch more than the budget allows.
+                let guess = std::fs::metadata(p).map_or(0, |m| m.len().saturating_mul(4));
+                let fits = guess <= budget_left;
+                budget_left = budget_left.saturating_sub(guess);
+                fits
+            })
+            .collect()
     });
     LOADER.with_borrow(|l| {
         if let Some(l) = l {
@@ -517,6 +883,103 @@ fn prefetch_neighbours() {
             }
         }
     });
+}
+
+/// Indices to keep decoded, most important first: the current image, then
+/// `PREFETCH_AHEAD` in the paging direction and `PREFETCH_BEHIND` behind.
+fn neighbour_indices(index: usize, len: usize, direction: isize, wrap: bool) -> Vec<usize> {
+    let mut out = vec![index];
+    let dir = if direction < 0 { -1 } else { 1 };
+    let mut push = |offset: isize| {
+        let i = index as isize + offset;
+        let i =
+            if wrap { Some(i.rem_euclid(len as isize)) } else { (0..len as isize).contains(&i).then_some(i) };
+        if let Some(i) = i.map(|i| i as usize)
+            && !out.contains(&i)
+        {
+            out.push(i);
+        }
+    };
+    for k in 1..=PREFETCH_AHEAD as isize {
+        push(k * dir);
+        if k as usize <= PREFETCH_BEHIND {
+            push(-k * dir);
+        }
+    }
+    out
+}
+
+/// "123 / 4,567" (FR-NAV-03).
+fn format_position(index: usize, len: usize) -> String {
+    if len > 1 { format!("{} / {}", group_digits(index + 1), group_digits(len)) } else { String::new() }
+}
+
+fn group_digits(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Shows a short notice at the bottom of the image area for 1.5 seconds.
+fn toast(ui: &AppWindow, text: &str) {
+    ui.set_toast_text(text.into());
+    let timer = slint::Timer::default();
+    let w = ui.as_weak();
+    timer.start(slint::TimerMode::SingleShot, Duration::from_millis(1500), move || {
+        if let Some(ui) = w.upgrade() {
+            ui.set_toast_text("".into());
+        }
+    });
+    STATE.with_borrow_mut(|s| s.toast_timer = Some(timer));
+}
+
+/// Saves window placement and view preferences.
+fn save_settings(ui: &AppWindow) {
+    let placement = ui.window().with_winit_window(|w| {
+        let maximized = w.is_maximized();
+        let pos = w.outer_position().ok()?;
+        let size = w.inner_size();
+        Some(WindowPlacement { x: pos.x, y: pos.y, width: size.width, height: size.height, maximized })
+    });
+    STATE.with_borrow_mut(|s| {
+        if let Some(Some(p)) = placement {
+            // A maximised window keeps its previous normal size and position.
+            s.settings.window = match (p.maximized, s.settings.window) {
+                (true, Some(old)) => Some(WindowPlacement { maximized: true, ..old }),
+                _ => Some(p),
+            };
+        }
+        s.settings.toolbar_visible = ui.get_toolbar_visible();
+        s.settings.save();
+    });
+}
+
+/// Puts the window back where it was, if that spot is still on a monitor.
+fn restore_window_position(ui: &AppWindow) {
+    let Some(p) = STATE.with_borrow(|s| s.settings.window) else { return };
+    let on_screen = ui
+        .window()
+        .with_winit_window(|w| {
+            w.available_monitors().any(|m| {
+                let (mp, ms) = (m.position(), m.size());
+                let (cx, cy) = (p.x + 40, p.y + 20);
+                cx >= mp.x && cy >= mp.y && cx < mp.x + ms.width as i32 && cy < mp.y + ms.height as i32
+            })
+        })
+        .unwrap_or(false);
+    if on_screen {
+        ui.window().set_position(slint::PhysicalPosition::new(p.x, p.y));
+    }
+    if p.maximized {
+        ui.window().set_maximized(true);
+        ui.set_is_maximized(true);
+    }
 }
 
 /// Rotates or flips the current image for viewing only (FR-EDIT-01). The
@@ -624,6 +1087,22 @@ mod tests {
     fn zoom_text() {
         assert_eq!(format_zoom(1.0), "100%");
         assert_eq!(format_zoom(0.0512), "5.1%");
+    }
+
+    #[test]
+    fn position_text() {
+        assert_eq!(format_position(122, 4567), "123 / 4,567");
+        assert_eq!(format_position(0, 1), "");
+        assert_eq!(group_digits(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn neighbours_follow_direction() {
+        assert_eq!(neighbour_indices(5, 10, 1, true), vec![5, 6, 4, 7]);
+        assert_eq!(neighbour_indices(5, 10, -1, true), vec![5, 4, 6, 3]);
+        assert_eq!(neighbour_indices(0, 10, 1, true), vec![0, 1, 9, 2]);
+        assert_eq!(neighbour_indices(9, 10, 1, false), vec![9, 8]);
+        assert_eq!(neighbour_indices(0, 2, 1, true), vec![0, 1]);
     }
 
     #[test]

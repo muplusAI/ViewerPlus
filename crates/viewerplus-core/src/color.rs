@@ -3,59 +3,102 @@
 
 //! Colour management with Little CMS (`lcms2`, MIT).
 //!
-//! Spike scope: images with an embedded ICC profile (Display P3, Adobe RGB,
-//! ProPhoto, …) are converted to sRGB, which is what most monitors and the
-//! UI toolkit assume. Converting to the *actual monitor profile* (needed for
-//! wide-gamut displays such as MacBook P3 panels) is the next step and is
-//! tracked in docs/spike.md, criterion 4.
+//! Images are converted from their embedded ICC profile (sRGB when there is
+//! none) to the profile of the monitor the window is on. When the monitor
+//! profile is unknown or sRGB, images are converted to sRGB.
 
 use image::RgbaImage;
 use lcms2::{ColorSpaceSignature, Flags, InfoType, Intent, Locale, PixelFormat, Profile, Transform};
 
+/// The ICC profile of the monitor the window is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayProfile {
+    pub name: String,
+    pub icc: Vec<u8>,
+}
+
+impl DisplayProfile {
+    /// Parses a monitor profile. Returns `None` when it is unusable or plain
+    /// sRGB (then converting to sRGB, the default, is already right).
+    pub fn from_icc(icc: Vec<u8>) -> Option<Self> {
+        let profile = Profile::new_icc(&icc).ok()?;
+        if profile.color_space() != ColorSpaceSignature::RgbData {
+            return None;
+        }
+        let name = profile_name(&profile);
+        if is_srgb_name(&name) {
+            return None;
+        }
+        Some(DisplayProfile { name, icc })
+    }
+}
+
 /// Result of colour-managing one image.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ColorInfo {
-    /// No embedded profile: assumed sRGB, shown as is.
-    AssumedSrgb,
-    /// The embedded profile is sRGB, nothing to convert.
-    EmbeddedSrgb,
-    /// Converted from the named embedded profile to sRGB.
-    Converted(String),
-    /// A profile was present but unusable (corrupt, or not RGB); shown as is.
-    Ignored(String),
+pub struct ColorInfo {
+    /// What the image's colours were taken to be, e.g. "Display P3".
+    pub source: String,
+    /// What they were converted to: "sRGB" or the monitor profile name.
+    pub target: String,
+    pub converted: bool,
+    /// Why an embedded profile was not used, if it was not.
+    pub problem: Option<String>,
 }
 
 impl ColorInfo {
+    pub fn assumed_srgb() -> Self {
+        ColorInfo { source: "sRGB".into(), target: "sRGB".into(), converted: false, problem: None }
+    }
+
     /// Short Korean label for the status bar.
     pub fn label(&self) -> String {
-        match self {
-            ColorInfo::AssumedSrgb => "색 프로파일 없음(sRGB로 표시)".into(),
-            ColorInfo::EmbeddedSrgb => "sRGB".into(),
-            ColorInfo::Converted(name) => format!("{name} → sRGB"),
-            ColorInfo::Ignored(why) => format!("색 프로파일 무시: {why}"),
+        let mut text =
+            if self.converted { format!("{} → {}", self.source, self.target) } else { self.source.clone() };
+        if let Some(p) = &self.problem {
+            text.push_str(&format!(" (색 프로파일 무시: {p})"));
         }
+        text
     }
 }
 
-/// Converts `img` in place from the embedded `icc` profile to sRGB.
-pub fn to_srgb(img: &mut RgbaImage, icc: Option<&[u8]>) -> ColorInfo {
-    let Some(icc) = icc else { return ColorInfo::AssumedSrgb };
-    let source = match Profile::new_icc(icc) {
-        Ok(p) => p,
-        Err(_) => return ColorInfo::Ignored("읽을 수 없는 ICC".into()),
+/// Converts `img` in place from its embedded `icc` profile (sRGB when there
+/// is none) to the monitor profile, or to sRGB when `display` is `None`.
+pub fn convert(img: &mut RgbaImage, icc: Option<&[u8]>, display: Option<&DisplayProfile>) -> ColorInfo {
+    let mut problem = None;
+    let mut source = None;
+    if let Some(icc) = icc {
+        match Profile::new_icc(icc) {
+            Ok(p) if p.color_space() == ColorSpaceSignature::RgbData => source = Some(p),
+            Ok(p) => problem = Some(format!("{:?}", p.color_space())),
+            Err(_) => problem = Some("읽을 수 없는 ICC".into()),
+        }
+    }
+    let source_name = match &source {
+        Some(p) => profile_name(p),
+        None if icc.is_some() => "sRGB".into(),
+        None => "sRGB(프로파일 없음)".into(),
     };
-    if source.color_space() != ColorSpaceSignature::RgbData {
-        return ColorInfo::Ignored(format!("{:?}", source.color_space()));
+    let source_is_srgb = source.is_none() || is_srgb_name(&source_name);
+    let target_name = display.map_or_else(|| "sRGB".to_string(), |d| format!("모니터: {}", d.name));
+    let info = |converted| ColorInfo {
+        source: source_name.clone(),
+        target: target_name.clone(),
+        converted,
+        problem: problem.clone(),
+    };
+
+    // Nothing to do: sRGB image on an sRGB (or unknown) monitor.
+    if source_is_srgb && display.is_none() {
+        return info(false);
     }
-    let name = source
-        .info(InfoType::Description, Locale::none())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "ICC".into());
-    if is_srgb_name(&name) {
-        return ColorInfo::EmbeddedSrgb;
-    }
-    let target = Profile::new_srgb();
+    let source = match source {
+        Some(p) if !source_is_srgb => p,
+        _ => Profile::new_srgb(),
+    };
+    let target = match display.map(|d| Profile::new_icc(&d.icc)) {
+        Some(Ok(p)) => p,
+        Some(Err(_)) | None => Profile::new_srgb(),
+    };
     let transform: Transform<[u8; 4], [u8; 4], lcms2::GlobalContext, lcms2::DisallowCache> =
         match Transform::new_flags_context(
             lcms2::GlobalContext::new(),
@@ -67,10 +110,12 @@ pub fn to_srgb(img: &mut RgbaImage, icc: Option<&[u8]>) -> ColorInfo {
             Flags::NO_CACHE,
         ) {
             Ok(t) => t,
-            Err(_) => return ColorInfo::Ignored("변환을 만들 수 없음".into()),
+            Err(_) => {
+                return ColorInfo { problem: Some("변환을 만들 수 없음".into()), ..info(false) };
+            }
         };
 
-    // Split rows across threads; NO_CACHE makes the transform shareable.
+    // Split pixels across threads; NO_CACHE makes the transform shareable.
     let (pixels, _) = img.as_mut().as_chunks_mut::<4>();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(16);
     let chunk = pixels.len().div_ceil(threads).max(1);
@@ -80,7 +125,14 @@ pub fn to_srgb(img: &mut RgbaImage, icc: Option<&[u8]>) -> ColorInfo {
             scope.spawn(move || transform.transform_in_place(part));
         }
     });
-    ColorInfo::Converted(name)
+    info(true)
+}
+
+fn profile_name(p: &Profile) -> String {
+    p.info(InfoType::Description, Locale::none())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "ICC".into())
 }
 
 fn is_srgb_name(name: &str) -> bool {
@@ -109,7 +161,8 @@ mod tests {
     #[test]
     fn no_profile_is_left_alone() {
         let mut img = RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]));
-        assert_eq!(to_srgb(&mut img, None), ColorInfo::AssumedSrgb);
+        let info = convert(&mut img, None, None);
+        assert!(!info.converted);
         assert_eq!(img.get_pixel(0, 0).0, [10, 20, 30, 255]);
     }
 
@@ -119,8 +172,8 @@ mod tests {
         // it clips to (255, ~0, ~0); a P3 mid green loses its red channel.
         let icc = p3_profile();
         let mut img = RgbaImage::from_pixel(4, 4, image::Rgba([0, 200, 0, 128]));
-        let info = to_srgb(&mut img, Some(&icc));
-        assert!(matches!(info, ColorInfo::Converted(_)), "{info:?}");
+        let info = convert(&mut img, Some(&icc), None);
+        assert!(info.converted, "{info:?}");
         let px = img.get_pixel(3, 3).0;
         assert_eq!(px[0], 0, "red channel {px:?}");
         assert!(px[1] > 200, "P3 green should map to a brighter sRGB green: {px:?}");
@@ -130,6 +183,25 @@ mod tests {
     #[test]
     fn garbage_profile_is_ignored() {
         let mut img = RgbaImage::new(1, 1);
-        assert!(matches!(to_srgb(&mut img, Some(b"not an icc")), ColorInfo::Ignored(_)));
+        let info = convert(&mut img, Some(b"not an icc"), None);
+        assert!(!info.converted && info.problem.is_some());
+    }
+
+    #[test]
+    fn srgb_image_on_p3_monitor_is_desaturated() {
+        // An sRGB image shown on a P3 monitor must be converted, otherwise it
+        // looks oversaturated: pure sRGB red is not pure P3 red.
+        let display = DisplayProfile::from_icc(p3_profile()).expect("P3 is a usable monitor profile");
+        let mut img = RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]));
+        let info = convert(&mut img, None, Some(&display));
+        assert!(info.converted);
+        let px = img.get_pixel(0, 0).0;
+        assert!(px[0] < 255 && px[1] > 0, "sRGB red inside P3 gamut: {px:?}");
+    }
+
+    #[test]
+    fn srgb_monitor_profile_is_treated_as_default() {
+        let srgb = Profile::new_srgb().icc().unwrap();
+        assert!(DisplayProfile::from_icc(srgb).is_none());
     }
 }

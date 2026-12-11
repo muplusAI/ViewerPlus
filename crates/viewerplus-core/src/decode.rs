@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
-use crate::color::{self, ColorInfo};
+use crate::color::{self, ColorInfo, DisplayProfile};
 
 use crate::pyramid::Pyramid;
 
@@ -66,9 +66,10 @@ impl std::error::Error for DecodeError {}
 
 /// Largest single allocation the decoder may make (4 GiB covers ~1 gigapixel RGBA).
 const MAX_ALLOC: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_SIDE: u32 = 65_535;
 
 /// Decodes `path` and builds its mip pyramid.
-pub fn load_image(path: &Path) -> Result<LoadedImage, DecodeError> {
+pub fn load_image(path: &Path, display: Option<&DisplayProfile>) -> Result<LoadedImage, DecodeError> {
     let file_size = std::fs::metadata(path).map_err(DecodeError::Io)?.len();
     let started = Instant::now();
     if crate::raw::is_raw(path) {
@@ -78,20 +79,19 @@ pub fn load_image(path: &Path) -> Result<LoadedImage, DecodeError> {
             crate::raw::RawSourceKind::EmbeddedPreview => "내장 미리보기",
             crate::raw::RawSourceKind::Developed => "현상",
         };
-        return Ok(finish(
-            path,
-            format!("RAW {ext} ({note})"),
-            file_size,
-            decoded.into_rgba8(),
-            ColorInfo::AssumedSrgb,
-            started,
-        ));
+        let mut rgba = decoded.into_rgba8();
+        let color = color::convert(&mut rgba, None, display);
+        return Ok(finish(path, format!("RAW {ext} ({note})"), file_size, rgba, color, started));
     }
     let mut reader =
         ImageReader::open(path).map_err(DecodeError::Io)?.with_guessed_format().map_err(DecodeError::Io)?;
     let format = reader.format().ok_or(DecodeError::UnknownFormat)?;
     let mut limits = Limits::default();
     limits.max_alloc = Some(MAX_ALLOC);
+    // Decompression-bomb guard (NFR-SEC-03): refuse absurd dimensions before
+    // allocating. 65,535 px per side covers every real camera and scan.
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(DecodeError::Image)?;
     // Both are optional extras: a broken ICC or EXIF block must not stop the image from opening.
@@ -102,7 +102,7 @@ pub fn load_image(path: &Path) -> Result<LoadedImage, DecodeError> {
         decoded.apply_orientation(o);
     }
     let mut rgba = decoded.into_rgba8();
-    let color = color::to_srgb(&mut rgba, icc.as_deref());
+    let color = color::convert(&mut rgba, icc.as_deref(), display);
     Ok(finish(path, format!("{format:?}").to_uppercase(), file_size, rgba, color, started))
 }
 
