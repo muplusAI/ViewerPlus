@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 image.workspace = true
 rawler = "0.8"
+lcms2 = "6.3"
 
 [lints]
 workspace = true

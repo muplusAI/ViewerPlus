@@ -11,18 +11,22 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use image::{ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
+
+use crate::color::{self, ColorInfo};
 
 use crate::pyramid::Pyramid;
 
 /// A decoded image, ready for display.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LoadedImage {
     pub path: PathBuf,
     /// Short format name such as `JPEG`.
     pub format: String,
     pub file_size: u64,
     pub pyramid: Pyramid,
+    /// How colour management treated the image.
+    pub color: ColorInfo,
     pub decode_time: Duration,
     pub pyramid_time: Duration,
 }
@@ -74,7 +78,14 @@ pub fn load_image(path: &Path) -> Result<LoadedImage, DecodeError> {
             crate::raw::RawSourceKind::EmbeddedPreview => "내장 미리보기",
             crate::raw::RawSourceKind::Developed => "현상",
         };
-        return Ok(finish(path, format!("RAW {ext} ({note})"), file_size, decoded.into_rgba8(), started));
+        return Ok(finish(
+            path,
+            format!("RAW {ext} ({note})"),
+            file_size,
+            decoded.into_rgba8(),
+            ColorInfo::AssumedSrgb,
+            started,
+        ));
     }
     let mut reader =
         ImageReader::open(path).map_err(DecodeError::Io)?.with_guessed_format().map_err(DecodeError::Io)?;
@@ -82,8 +93,17 @@ pub fn load_image(path: &Path) -> Result<LoadedImage, DecodeError> {
     let mut limits = Limits::default();
     limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
-    let decoded = reader.decode().map_err(DecodeError::Image)?;
-    Ok(finish(path, format!("{format:?}").to_uppercase(), file_size, decoded.into_rgba8(), started))
+    let mut decoder = reader.into_decoder().map_err(DecodeError::Image)?;
+    // Both are optional extras: a broken ICC or EXIF block must not stop the image from opening.
+    let icc = decoder.icc_profile().ok().flatten();
+    let orientation = decoder.orientation().ok();
+    let mut decoded = DynamicImage::from_decoder(decoder).map_err(DecodeError::Image)?;
+    if let Some(o) = orientation {
+        decoded.apply_orientation(o);
+    }
+    let mut rgba = decoded.into_rgba8();
+    let color = color::to_srgb(&mut rgba, icc.as_deref());
+    Ok(finish(path, format!("{format:?}").to_uppercase(), file_size, rgba, color, started))
 }
 
 fn finish(
@@ -91,11 +111,12 @@ fn finish(
     format: String,
     file_size: u64,
     rgba: image::RgbaImage,
+    color: ColorInfo,
     started: Instant,
 ) -> LoadedImage {
     let decode_time = started.elapsed();
     let started = Instant::now();
     let pyramid = Pyramid::build(rgba);
     let pyramid_time = started.elapsed();
-    LoadedImage { path: path.to_path_buf(), format, file_size, pyramid, decode_time, pyramid_time }
+    LoadedImage { path: path.to_path_buf(), format, file_size, pyramid, color, decode_time, pyramid_time }
 }

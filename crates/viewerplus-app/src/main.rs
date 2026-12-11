@@ -191,6 +191,30 @@ fn connect_callbacks(ui: &AppWindow) {
     });
 
     let w = ui.as_weak();
+    ui.on_rename_requested(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let Some(path) = STATE.with_borrow(|s| s.current.as_ref().map(|c| c.path.clone())) else { return };
+        ui.set_rename_text(display_name(&path).into());
+        ui.set_rename_error("".into());
+        ui.set_rename_open(true);
+    });
+
+    let w = ui.as_weak();
+    ui.on_rename_confirmed(move |name| {
+        let Some(ui) = w.upgrade() else { return };
+        match rename_current(name.as_str()) {
+            Ok(()) => {
+                ui.set_rename_open(false);
+                let name = STATE.with_borrow(|s| s.current.as_ref().map(|c| display_name(&c.path)));
+                ui.set_file_name(name.unwrap_or_default().into());
+                update_info(&ui, None);
+                ui.invoke_focus_viewer();
+            }
+            Err(message) => ui.set_rename_error(message.into()),
+        }
+    });
+
+    let w = ui.as_weak();
     ui.on_start_resize(move |direction| {
         use winit::window::ResizeDirection as D;
         let Some(ui) = w.upgrade() else { return };
@@ -437,11 +461,12 @@ fn update_info(ui: &AppWindow, switch_time: Option<Duration>) {
     STATE.with_borrow(|s| {
         let Some(img) = &s.current else { return };
         let mut info = format!(
-            "{} · {} × {} · {} · 디코딩 {} ms",
+            "{} · {} × {} · {} · {} · 디코딩 {} ms",
             img.format,
             img.width(),
             img.height(),
             format_bytes(img.file_size),
+            img.color.label(),
             img.decode_time.as_millis()
         );
         if let Some(t) = switch_time {
@@ -479,6 +504,47 @@ fn prefetch_neighbours() {
             }
         }
     });
+}
+
+/// Renames the current file on disk and updates the folder list and cache.
+fn rename_current(new_name: &str) -> Result<(), String> {
+    let new_name = new_name.trim();
+    if new_name.is_empty() {
+        return Err("이름을 입력하세요 / Enter a name".into());
+    }
+    if new_name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
+        return Err("쓸 수 없는 문자가 있습니다: / \\ : * ? \" < > |".into());
+    }
+    STATE.with_borrow_mut(|s| {
+        let current = s.current.take().ok_or_else(|| "열린 이미지가 없습니다".to_string())?;
+        let old = current.path.clone();
+        let new = old.with_file_name(new_name);
+        if new == old {
+            s.current = Some(current);
+            return Ok(());
+        }
+        if new.exists() {
+            s.current = Some(current);
+            return Err("같은 이름의 파일이 이미 있습니다 / A file with that name exists".into());
+        }
+        if let Err(e) = std::fs::rename(&old, &new) {
+            s.current = Some(current);
+            return Err(format!("이름을 바꿀 수 없습니다: {e}"));
+        }
+        s.cache.retain(|c| c.path != old);
+        let mut img = Arc::unwrap_or_clone(current);
+        img.path = new.clone();
+        let img = Arc::new(img);
+        s.cache.push(img.clone());
+        s.current = Some(img);
+        if let Some(entry) = s.files.get_mut(s.index) {
+            *entry = new.clone();
+        }
+        if s.wanted.as_deref() == Some(old.as_path()) {
+            s.wanted = Some(new);
+        }
+        Ok(())
+    })
 }
 
 fn all_extensions() -> Vec<&'static str> {

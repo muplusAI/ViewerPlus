@@ -2,7 +2,9 @@
 // Copyright (C) 2026 ViewerPlus contributors
 
 fn main() {
-    slint_build::compile("ui/app.slint").expect("Slint UI should compile");
+    // Dark widgets to match the default dark theme (a light theme comes with settings).
+    let config = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
+    slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI should compile");
 
     // Embed the icon and version info in viewerplus.exe so Explorer and the
     // taskbar show it. Only when building for Windows.
