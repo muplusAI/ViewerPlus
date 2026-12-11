@@ -3,9 +3,9 @@
 
 //! Decoding files into RGBA8 pyramids.
 //!
-//! The spike uses the `image` crate for every format. Format-specific decoders
-//! (libavif + dav1d, jxl-rs, resvg, OS codecs for HEIC) are added after the UI
-//! decision, as described in the tooling document.
+//! Most formats go through the `image` crate (JPEG XL via jxl-oxide's hook).
+//! AVIF (rav1d), SVG (resvg), camera RAW (rawler) and HEIC (the operating
+//! system's codecs) have their own paths.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,11 @@ pub struct LoadedImage {
     pub color: ColorInfo,
     pub decode_time: Duration,
     pub pyramid_time: Duration,
+    /// Has more than one frame (GIF, APNG, WebP); see [`crate::anim`].
+    pub animated: bool,
+    /// View rotations and flips already applied to `pyramid`, in order, so
+    /// they can be replayed on animation frames.
+    pub transforms: Vec<crate::pyramid::Transform>,
 }
 
 impl LoadedImage {
@@ -47,6 +52,11 @@ pub enum DecodeError {
     UnknownFormat,
     Image(image::ImageError),
     Raw(String),
+    /// The operating system has no codec for this format (HEIC).
+    CodecMissing(&'static str),
+    /// This format is not supported on this operating system yet.
+    PlatformUnsupported(&'static str),
+    Other(String, String),
 }
 
 impl fmt::Display for DecodeError {
@@ -58,6 +68,18 @@ impl fmt::Display for DecodeError {
             }
             DecodeError::Image(e) => write!(f, "이미지를 해석할 수 없습니다 / Cannot decode image: {e}"),
             DecodeError::Raw(e) => write!(f, "RAW 파일을 열 수 없습니다 / Cannot open RAW file: {e}"),
+            DecodeError::CodecMissing(format) => write!(
+                f,
+                "이 컴퓨터에 {format} 코덱이 없습니다. 파일이나 뷰어+의 문제가 아닙니다. / \
+                 This computer has no {format} codec. The file and Viewer+ are fine."
+            ),
+            DecodeError::PlatformUnsupported(format) => write!(
+                f,
+                "이 운영체제에서는 아직 {format}을(를) 열 수 없습니다. / {format} is not supported on this system yet."
+            ),
+            DecodeError::Other(format, e) => {
+                write!(f, "{format} 파일을 열 수 없습니다 / Cannot open {format} file: {e}")
+            }
         }
     }
 }
@@ -83,9 +105,21 @@ pub fn load_image(path: &Path, display: Option<&DisplayProfile>) -> Result<Loade
         let color = color::convert(&mut rgba, None, display);
         return Ok(finish(path, format!("RAW {ext} ({note})"), file_size, rgba, color, started));
     }
+    if let Some(special) = crate::formats::sniff(path) {
+        return load_special(path, special, file_size, display, started);
+    }
+    crate::formats::register_hooks();
     let mut reader =
         ImageReader::open(path).map_err(DecodeError::Io)?.with_guessed_format().map_err(DecodeError::Io)?;
-    let format = reader.format().ok_or(DecodeError::UnknownFormat)?;
+    // Formats added through decoding hooks (JPEG XL) have no `ImageFormat`.
+    let format_name = match reader.format() {
+        Some(f) => format!("{f:?}").to_uppercase(),
+        None => match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+            Some("jxl") => "JPEG XL".to_string(),
+            _ => return Err(DecodeError::UnknownFormat),
+        },
+    };
+    let animated = reader.format().is_some_and(crate::anim::might_animate) && crate::anim::is_animated(path);
     let mut limits = Limits::default();
     limits.max_alloc = Some(MAX_ALLOC);
     // Decompression-bomb guard (NFR-SEC-03): refuse absurd dimensions before
@@ -103,7 +137,64 @@ pub fn load_image(path: &Path, display: Option<&DisplayProfile>) -> Result<Loade
     }
     let mut rgba = decoded.into_rgba8();
     let color = color::convert(&mut rgba, icc.as_deref(), display);
-    Ok(finish(path, format!("{format:?}").to_uppercase(), file_size, rgba, color, started))
+    let mut loaded = finish(path, format_name, file_size, rgba, color, started);
+    loaded.animated = animated;
+    Ok(loaded)
+}
+
+fn load_special(
+    path: &Path,
+    special: crate::formats::Special,
+    file_size: u64,
+    display: Option<&DisplayProfile>,
+    started: Instant,
+) -> Result<LoadedImage, DecodeError> {
+    use crate::formats::Special;
+    match special {
+        Special::Avif => {
+            let data = std::fs::read(path).map_err(DecodeError::Io)?;
+            let mut rgba =
+                crate::formats::decode_avif(&data).map_err(|e| DecodeError::Other("AVIF".into(), e))?;
+            check_size(rgba.width(), rgba.height())?;
+            let color = color::convert(&mut rgba, None, display);
+            Ok(finish(path, "AVIF".into(), file_size, rgba, color, started))
+        }
+        Special::Svg => {
+            let data = std::fs::read(path).map_err(DecodeError::Io)?;
+            let (mut rgba, (w, h)) =
+                crate::formats::decode_svg(path, &data).map_err(|e| DecodeError::Other("SVG".into(), e))?;
+            let color = color::convert(&mut rgba, None, display);
+            Ok(finish(
+                path,
+                format!("SVG ({} × {} 도면)", w.round(), h.round()),
+                file_size,
+                rgba,
+                color,
+                started,
+            ))
+        }
+        Special::Heif => {
+            use crate::heif::HeifError;
+            let image = crate::heif::decode_heif(path).map_err(|e| match e {
+                HeifError::CodecMissing => DecodeError::CodecMissing("HEIC"),
+                HeifError::Unsupported => DecodeError::PlatformUnsupported("HEIC"),
+                HeifError::Failed(e) => DecodeError::Other("HEIC".into(), e),
+            })?;
+            let mut rgba = image.rgba;
+            check_size(rgba.width(), rgba.height())?;
+            let color = color::convert(&mut rgba, image.icc.as_deref(), display);
+            Ok(finish(path, "HEIC".into(), file_size, rgba, color, started))
+        }
+    }
+}
+
+fn check_size(w: u32, h: u32) -> Result<(), DecodeError> {
+    if w > MAX_SIDE || h > MAX_SIDE {
+        return Err(DecodeError::Image(image::ImageError::Limits(image::error::LimitError::from_kind(
+            image::error::LimitErrorKind::DimensionError,
+        ))));
+    }
+    Ok(())
 }
 
 fn finish(
@@ -118,5 +209,15 @@ fn finish(
     let started = Instant::now();
     let pyramid = Pyramid::build(rgba);
     let pyramid_time = started.elapsed();
-    LoadedImage { path: path.to_path_buf(), format, file_size, pyramid, color, decode_time, pyramid_time }
+    LoadedImage {
+        path: path.to_path_buf(),
+        format,
+        file_size,
+        pyramid,
+        color,
+        decode_time,
+        pyramid_time,
+        animated: false,
+        transforms: Vec::new(),
+    }
 }

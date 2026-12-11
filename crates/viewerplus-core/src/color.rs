@@ -129,13 +129,34 @@ pub fn convert(img: &mut RgbaImage, icc: Option<&[u8]>, display: Option<&Display
 }
 
 fn profile_name(p: &Profile) -> String {
-    p.info(InfoType::Description, Locale::none())
+    let name = p
+        .info(InfoType::Description, Locale::none())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "ICC".into())
+        .unwrap_or_else(|| "ICC".into());
+    match jxl_encoding(&name) {
+        Some(("Srgb", "Srgb")) => "sRGB".into(),
+        Some((primaries, transfer)) => format!("{primaries} ({transfer})"),
+        None => name,
+    }
+}
+
+/// JPEG XL decoders describe the profiles they synthesise as
+/// `Rgb_<intent>_<white point>_<primaries>_<transfer>`, e.g.
+/// `Rgb_Relative_D65_Srgb_Srgb`. Returns (primaries, transfer).
+fn jxl_encoding(name: &str) -> Option<(&str, &str)> {
+    let parts: Vec<&str> = name.split('_').collect();
+    match parts.as_slice() {
+        ["Rgb", _, _, primaries, transfer] => Some((primaries, transfer)),
+        _ => None,
+    }
 }
 
 fn is_srgb_name(name: &str) -> bool {
+    // "P3 (Srgb)" has the sRGB curve but wider primaries: not sRGB.
+    if name.ends_with(')') {
+        return false;
+    }
     let n = name.to_ascii_lowercase();
     n.contains("srgb") || n.contains("iec61966-2.1") || n.contains("iec 61966-2-1")
 }
@@ -143,6 +164,14 @@ fn is_srgb_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jxl_profile_names() {
+        assert_eq!(jxl_encoding("Rgb_Relative_D65_Srgb_Srgb"), Some(("Srgb", "Srgb")));
+        assert_eq!(jxl_encoding("Display P3"), None);
+        assert!(!is_srgb_name("P3 (Srgb)"));
+        assert!(is_srgb_name("sRGB IEC61966-2.1"));
+    }
     use lcms2::{CIExyY, CIExyYTRIPLE, ToneCurve};
 
     /// Builds a Display P3-like profile (P3 primaries, D65, sRGB-like gamma).

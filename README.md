@@ -23,8 +23,8 @@
 Rust(코어) + [Slint](https://slint.dev)(UI). UI 프레임워크는 2주 기술 검증 뒤 확정하며, 기준을 넘지 못하면 Qt 6로 바꿉니다. 자세한 내용은 [docs/spike.md](docs/spike.md)를 보세요.
 
 ### 직접 빌드하기
-1. [Rust](https://rustup.rs) 안정 버전(1.92 이상)을 설치합니다.
-2. Linux에서는 `libfontconfig1-dev`, `libxkbcommon-dev` 패키지가 필요합니다.
+1. [Rust](https://rustup.rs) 안정 버전(1.98 이상)을 설치합니다.
+2. Linux에서는 `libfontconfig1-dev`, `libxkbcommon-dev`, `nasm` 패키지가 필요합니다. Windows(x64)에서는 [NASM](https://www.nasm.us)을 설치해 PATH에 넣어 주세요(AV1 디코더용).
 3. 실행:
    ```sh
    cargo run --release -p viewerplus-app -- 사진.jpg
@@ -38,6 +38,8 @@ Rust(코어) + [Slint](https://slint.dev)(UI). UI 프레임워크는 2주 기술
 | + / − , 마우스 휠 | 확대 / 축소 |
 | 마우스 끌기, 방향키(확대 중) | 이동 |
 | ← → (화면에 맞을 때), PageUp/PageDown, Space | 이전 / 다음 이미지 |
+| Space (움직이는 이미지) | 재생 / 일시정지 |
+| , / . (움직이는 이미지) | 한 프레임 뒤로 / 앞으로 |
 | Home / End | 첫 / 마지막 이미지 |
 | Enter, 더블클릭 | 전체 화면 |
 | B | 배경색 바꾸기(체커보드·검정·회색·흰색) |
@@ -69,8 +71,8 @@ Rust(코어) + [Slint](https://slint.dev)(UI). UI 프레임워크는 2주 기술
 Rust core + [Slint](https://slint.dev) UI. The UI toolkit is confirmed after a two-week spike; if Slint misses the criteria, Qt 6 is the fallback. See [docs/spike.md](docs/spike.md).
 
 ### Building
-1. Install stable [Rust](https://rustup.rs) (1.92 or newer).
-2. On Linux, install `libfontconfig1-dev` and `libxkbcommon-dev`.
+1. Install stable [Rust](https://rustup.rs) (1.98 or newer).
+2. On Linux, install `libfontconfig1-dev`, `libxkbcommon-dev` and `nasm`. On Windows (x64), install [NASM](https://www.nasm.us) and add it to PATH (used by the AV1 decoder).
 3. Run:
    ```sh
    cargo run --release -p viewerplus-app -- photo.jpg
@@ -84,6 +86,8 @@ Rust core + [Slint](https://slint.dev) UI. The UI toolkit is confirmed after a t
 | + / −, mouse wheel | Zoom in / out |
 | Mouse drag, arrow keys (when zoomed in) | Pan |
 | ← → (when the image fits), PageUp/PageDown, Space | Previous / next image |
+| Space (animated image) | Play / pause |
+| , / . (animated image) | One frame back / forward |
 | Home / End | First / last image |
 | Enter, double-click | Full screen |
 | B | Cycle background (checkerboard, black, gray, white) |

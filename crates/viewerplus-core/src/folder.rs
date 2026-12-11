@@ -5,10 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
-/// File extensions the spike build can open (lower case).
+/// File extensions ViewerPlus opens (lower case). RAW extensions are in
+/// [`crate::raw::RAW_EXTENSIONS`].
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jfif", "png", "apng", "gif", "webp", "bmp", "tif", "tiff", "ico", "tga", "qoi", "pbm",
-    "pgm", "ppm", "pnm", "pam",
+    "pgm", "ppm", "pnm", "pam", "avif", "jxl", "svg", "svgz", "heic", "heif", "hif",
 ];
 
 pub fn is_supported(path: &Path) -> bool {

@@ -7,9 +7,12 @@
 //! tested on every CI runner and reused if the UI toolkit changes after the
 //! spike (Slint is Plan A, Qt 6 is Plan B).
 
+pub mod anim;
 pub mod color;
 pub mod decode;
 pub mod folder;
+pub mod formats;
+pub mod heif;
 pub mod preview;
 pub mod pyramid;
 pub mod raw;

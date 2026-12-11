@@ -5,10 +5,9 @@ members = ["crates/viewerplus-core", "crates/viewerplus-app"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.98"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/muplusAI/ViewerPlus"
-homepage = "https://github.com/muplusAI/ViewerPlus"
 authors = ["ViewerPlus contributors"]
 
 [workspace.dependencies]
