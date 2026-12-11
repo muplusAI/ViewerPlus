@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 use viewerplus_core::view::{self, PixelRect, Viewport};
-use viewerplus_core::{LoadedImage, ViewState, folder};
+use viewerplus_core::{LoadedImage, Transform, ViewState, folder};
 
 use loader::{LoadResult, Loader};
 
@@ -188,6 +188,18 @@ fn connect_callbacks(ui: &AppWindow) {
 
     ui.on_close_window(|| {
         let _ = slint::quit_event_loop();
+    });
+
+    let w = ui.as_weak();
+    ui.on_transform_image(move |op| {
+        let Some(ui) = w.upgrade() else { return };
+        let op = match op {
+            0 => Transform::RotateLeft,
+            1 => Transform::RotateRight,
+            2 => Transform::FlipHorizontal,
+            _ => Transform::FlipVertical,
+        };
+        transform_current(&ui, op);
     });
 
     let w = ui.as_weak();
@@ -504,6 +516,28 @@ fn prefetch_neighbours() {
             }
         }
     });
+}
+
+/// Rotates or flips the current image for viewing only (FR-EDIT-01). The
+/// cached copy is replaced, so the rotation stays while paging back and forth.
+fn transform_current(ui: &AppWindow, op: Transform) {
+    let changed = STATE.with_borrow_mut(|s| {
+        let current = s.current.take()?;
+        let mut img = (*current).clone();
+        img.pyramid = current.pyramid.transformed(op);
+        let img = Arc::new(img);
+        s.cache.retain(|c| c.path != img.path);
+        s.cache.push(img.clone());
+        s.current = Some(img);
+        s.uploaded = None;
+        // Keep the zoom level choice simple: rotation returns to fit-to-window.
+        s.fit_mode = true;
+        Some(())
+    });
+    if changed.is_some() {
+        refresh(ui);
+        update_info(ui, None);
+    }
 }
 
 /// Renames the current file on disk and updates the folder list and cache.

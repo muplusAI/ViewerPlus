@@ -13,6 +13,9 @@ export global Icons {
     out property <string> close: "M 0.5 0.5 L 9.5 9.5 M 9.5 0.5 L 0.5 9.5";
     out property <string> previous: "M 6.5 1 L 2.5 5 L 6.5 9";
     out property <string> next: "M 3.5 1 L 7.5 5 L 3.5 9";
+    // Circular arrows for rotate left / right.
+    out property <string> rotate-left: "M 2.2 3 A 4 4 0 1 1 1.2 6.5 M 2.2 0.6 L 2.2 3 L 4.6 3";
+    out property <string> rotate-right: "M 7.8 3 A 4 4 0 1 0 8.8 6.5 M 7.8 0.6 L 7.8 3 L 5.4 3";
 }
 
 export global Theme {
@@ -140,6 +143,8 @@ export component AppWindow inherits Window {
     callback close-window();
     callback start-resize(int);
     callback rename-requested();
+    // 0 rotate left, 1 rotate right, 2 flip horizontal, 3 flip vertical
+    callback transform-image(int);
     callback rename-confirmed(string);
     public function focus-viewer() { keys.focus(); }
 
@@ -171,6 +176,26 @@ export component AppWindow inherits Window {
             }
             if event.text == Key.LeftArrow || event.text == Key.PageUp || event.text == Key.Backspace {
                 root.previous-image();
+                return accept;
+            }
+            if !root.rename-open && (event.text == "r" || event.text == "R") && event.modifiers.shift {
+                root.transform-image(0);
+                return accept;
+            }
+            if !root.rename-open && (event.text == "r" || event.text == "R" || event.text == "]") {
+                root.transform-image(1);
+                return accept;
+            }
+            if !root.rename-open && (event.text == "l" || event.text == "L" || event.text == "[") {
+                root.transform-image(0);
+                return accept;
+            }
+            if !root.rename-open && (event.text == "h" || event.text == "H") {
+                root.transform-image(2);
+                return accept;
+            }
+            if !root.rename-open && (event.text == "v" || event.text == "V") {
+                root.transform-image(3);
                 return accept;
             }
             if event.text == Key.F2 {
@@ -275,6 +300,9 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 2px;
                         alignment: end;
+                        BarButton { icon: Icons.rotate-left; tooltip: "왼쪽으로 회전 (L) / Rotate left"; y: 6px; clicked => { root.transform-image(0); } }
+                        BarButton { icon: Icons.rotate-right; tooltip: "오른쪽으로 회전 (R) / Rotate right"; y: 6px; clicked => { root.transform-image(1); } }
+                        Rectangle { width: 6px; }
                         BarButton { text: "맞춤"; tooltip: "화면 맞춤 (Ctrl+0) / Fit"; button-width: 44px; y: 6px; clicked => { root.zoom-fit(); } }
                         BarButton { text: "1:1"; tooltip: "실제 크기 (Ctrl+1) / 100%"; button-width: 40px; y: 6px; clicked => { root.zoom-actual(); } }
                         Rectangle {

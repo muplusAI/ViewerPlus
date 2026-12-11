@@ -16,5 +16,5 @@ pub mod view;
 
 pub use decode::{DecodeError, LoadedImage, load_image};
 pub use folder::{is_supported, sibling_images};
-pub use pyramid::Pyramid;
+pub use pyramid::{Pyramid, Transform};
 pub use view::{PixelRect, RenderPlan, ViewState, Viewport};
