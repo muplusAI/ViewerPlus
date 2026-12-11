@@ -74,6 +74,42 @@ component BarButton inherits Rectangle {
     }
 }
 
+component EdgeNavButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> shown;
+    out property <bool> hovered: ta.has-hover;
+    callback clicked;
+    width: 48px;
+    height: 48px;
+    border-radius: 24px;
+    background: ta.has-hover ? #000000c0 : #00000080;
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    Path {
+        width: 18px;
+        height: 18px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        commands: root.icon;
+        stroke: white;
+        stroke-width: 2px;
+        fill: transparent;
+    }
+    ta := TouchArea {
+        enabled: root.shown || self.has-hover;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 component ResizeEdge inherits TouchArea {
     in property <int> direction;
     callback start(int);
@@ -117,6 +153,8 @@ export component AppWindow inherits Window {
     in property <string> position-text;
     in property <string> error-text;
     in property <bool> has-image;
+    // More than one image in the folder, so previous/next make sense.
+    in property <bool> can-page;
     in property <bool> loading;
     in property <bool> is-maximized;
     in property <bool> mac-style;
@@ -282,8 +320,6 @@ export component AppWindow inherits Window {
                             }
                         }
                         BarButton { text: "열기"; tooltip: "열기 (Ctrl+O) / Open"; button-width: 44px; y: 6px; clicked => { root.open-file(); } }
-                        BarButton { icon: Icons.previous; tooltip: "이전 / Previous"; y: 6px; clicked => { root.previous-image(); } }
-                        BarButton { icon: Icons.next; tooltip: "다음 / Next"; y: 6px; clicked => { root.next-image(); } }
                     }
 
                     // File name in the middle
@@ -387,6 +423,26 @@ export component AppWindow inherits Window {
                         }
                         accept
                     }
+                }
+
+                // Previous / next buttons that appear when the mouse is near the
+                // left or right edge of the image area (user request 2026-12-11).
+                property <length> edge-zone: min(120px, canvas.width / 4);
+                prev-nav := EdgeNavButton {
+                    x: 16px;
+                    y: (canvas.height - self.height) / 2;
+                    icon: Icons.previous;
+                    label: "이전 이미지 / Previous image";
+                    shown: root.can-page && (self.hovered || (drag.has-hover && !drag.pressed && drag.mouse-x < canvas.edge-zone));
+                    clicked => { root.previous-image(); }
+                }
+                next-nav := EdgeNavButton {
+                    x: canvas.width - self.width - 16px;
+                    y: (canvas.height - self.height) / 2;
+                    icon: Icons.next;
+                    label: "다음 이미지 / Next image";
+                    shown: root.can-page && (self.hovered || (drag.has-hover && !drag.pressed && drag.mouse-x > canvas.width - canvas.edge-zone));
+                    clicked => { root.next-image(); }
                 }
 
                 // Start screen / error / loading

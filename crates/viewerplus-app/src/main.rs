@@ -488,6 +488,7 @@ fn update_info(ui: &AppWindow, switch_time: Option<Duration>) {
         let position =
             if s.files.len() > 1 { format!("{} / {}", s.index + 1, s.files.len()) } else { String::new() };
         ui.set_position_text(position.into());
+        ui.set_can_page(s.files.len() > 1);
     });
 }
 
