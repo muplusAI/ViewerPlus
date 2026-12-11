@@ -26,7 +26,7 @@ use slint::{ComponentHandle, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 use viewerplus_core::view::{self, PixelRect, Viewport};
 use viewerplus_core::{LoadedImage, Transform, ViewState, folder};
 
-use loader::{LoadResult, Loader};
+use loader::{LoadResult, Loader, Outcome};
 use settings::{Settings, WindowPlacement};
 
 slint::include_modules!();
@@ -61,6 +61,15 @@ struct State {
     /// Zoom carried to the next image when "keep zoom" is on.
     carried_zoom: Option<f32>,
     toast_timer: Option<slint::Timer>,
+    /// Set while a quick preview stands in for `current`: (path, how many
+    /// times larger the full image is).
+    preview_of: Option<(PathBuf, f32)>,
+    /// Folder being shown, and a counter so stale listings are ignored.
+    folder: Option<PathBuf>,
+    folder_generation: u64,
+    watcher: Option<notify::RecommendedWatcher>,
+    relist_timer: Option<slint::Timer>,
+    slow_timer: Option<slint::Timer>,
 }
 
 thread_local! {
@@ -447,14 +456,90 @@ fn check_display(ui: &AppWindow) {
     }
 }
 
-/// Opens a file the user picked or dropped, and lists its folder for paging.
+/// Opens a file the user picked or dropped. The image is requested at once;
+/// the folder is listed in the background (FR-OPEN-02) and watched for
+/// changes made by other programs (FR-NAV-04).
 fn open_path(ui: &AppWindow, path: &Path) {
-    let (files, index) = folder::sibling_images(path);
-    STATE.with_borrow_mut(|s| {
-        s.files = files;
-        s.index = index;
+    let dir = folder::folder_of(path);
+    let generation = STATE.with_borrow_mut(|s| {
+        s.files = vec![path.to_path_buf()];
+        s.index = 0;
+        s.folder_generation += 1;
+        if s.folder.as_deref() != Some(dir.as_path()) {
+            s.watcher = watch_folder(ui, &dir);
+            s.folder = Some(dir.clone());
+        }
+        s.folder_generation
     });
     request(ui, path.to_path_buf());
+    list_in_background(ui, dir, generation);
+}
+
+fn list_in_background(ui: &AppWindow, dir: PathBuf, generation: u64) {
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let files = folder::list_folder(&dir);
+        let _ = w.upgrade_in_event_loop(move |ui| apply_listing(&ui, generation, files));
+    });
+}
+
+/// Installs a folder listing, keeping the current image selected.
+fn apply_listing(ui: &AppWindow, generation: u64, files: Vec<PathBuf>) {
+    let changed = STATE.with_borrow_mut(|s| {
+        if generation != s.folder_generation {
+            return false;
+        }
+        let current = s.wanted.clone().or_else(|| s.current.as_ref().map(|c| c.path.clone()));
+        if let Some(current) = current {
+            s.index = match folder::position_in(&files, &current) {
+                Some(i) => i,
+                // The current file was deleted: stay on it, and let the next
+                // step land on its neighbour.
+                None => folder::insertion_point(&files, &current).min(files.len().saturating_sub(1)),
+            };
+        }
+        if files.is_empty() {
+            return false;
+        }
+        s.files = files;
+        true
+    });
+    if changed {
+        update_info(ui, None);
+        prefetch_neighbours();
+    }
+}
+
+/// Watches `dir`; changes are batched for 300 ms, then the folder is listed again.
+fn watch_folder(ui: &AppWindow, dir: &Path) -> Option<notify::RecommendedWatcher> {
+    use notify::Watcher;
+    let w = ui.as_weak();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let Ok(event) = event else { return };
+        if event.kind.is_access() || !event.paths.iter().any(|p| folder::is_supported(p)) {
+            return;
+        }
+        let _ = w.upgrade_in_event_loop(schedule_relist);
+    })
+    .ok()?;
+    watcher.watch(dir, notify::RecursiveMode::NonRecursive).ok()?;
+    Some(watcher)
+}
+
+fn schedule_relist(ui: AppWindow) {
+    let timer = slint::Timer::default();
+    let w = ui.as_weak();
+    timer.start(slint::TimerMode::SingleShot, Duration::from_millis(300), move || {
+        let Some(ui) = w.upgrade() else { return };
+        let job = STATE.with_borrow_mut(|s| {
+            s.folder_generation += 1;
+            s.folder.clone().map(|d| (d, s.folder_generation))
+        });
+        if let Some((dir, generation)) = job {
+            list_in_background(&ui, dir, generation);
+        }
+    });
+    STATE.with_borrow_mut(|s| s.relist_timer = Some(timer));
 }
 
 /// Moves to the next (`1`) or previous (`-1`) image in the folder.
@@ -547,14 +632,41 @@ fn request(ui: &AppWindow, path: PathBuf) {
         Some(img) => show(ui, img),
         None => {
             ui.set_loading(!ui.get_has_image());
-            LOADER.with_borrow(|l| l.as_ref().map(|l| l.load_now(path)));
+            LOADER.with_borrow(|l| l.as_ref().map(|l| l.load_now(path.clone())));
+            start_slow_timer(ui, path);
         }
     }
 }
 
+/// After 10 seconds without the requested image, offer to skip it. The
+/// decode keeps running in the background; skipping just moves on.
+fn start_slow_timer(ui: &AppWindow, path: PathBuf) {
+    ui.set_loading_slow(false);
+    let timer = slint::Timer::default();
+    let w = ui.as_weak();
+    timer.start(slint::TimerMode::SingleShot, Duration::from_secs(10), move || {
+        let Some(ui) = w.upgrade() else { return };
+        let still_waiting = STATE.with_borrow(|s| {
+            s.wanted.as_deref() == Some(path.as_path())
+                && s.current.as_ref().is_none_or(|c| c.path != path || s.preview_of.is_some())
+        });
+        ui.set_loading_slow(still_waiting);
+    });
+    STATE.with_borrow_mut(|s| s.slow_timer = Some(timer));
+}
+
 fn on_loaded(ui: &AppWindow, result: LoadResult) {
     let wanted = STATE.with_borrow(|s| s.wanted.clone());
-    match result.image {
+    let image = match result.outcome {
+        Outcome::Preview(preview) => {
+            if wanted.as_deref() == Some(result.path.as_path()) {
+                show_preview(ui, &result.path, preview);
+            }
+            return;
+        }
+        Outcome::Full(image) => image,
+    };
+    match image {
         Ok(img) => {
             let img = Arc::new(img);
             STATE.with_borrow_mut(|s| {
@@ -568,6 +680,7 @@ fn on_loaded(ui: &AppWindow, result: LoadResult) {
         Err(error) => {
             if wanted.as_deref() == Some(result.path.as_path()) {
                 ui.set_loading(false);
+                ui.set_loading_slow(false);
                 ui.set_has_image(false);
                 ui.set_file_name(display_name(&result.path).into());
                 ui.set_error_file(result.path.display().to_string().into());
@@ -584,10 +697,47 @@ fn on_loaded(ui: &AppWindow, result: LoadResult) {
     }
 }
 
+/// Shows a quick low-resolution preview until the full image arrives.
+fn show_preview(ui: &AppWindow, path: &Path, preview: viewerplus_core::preview::Preview) {
+    let scale = preview.full_size.0 as f32 / preview.pyramid.width().max(1) as f32;
+    let img = Arc::new(LoadedImage {
+        path: path.to_path_buf(),
+        format: "미리보기 · 원본 여는 중…".into(),
+        file_size: std::fs::metadata(path).map_or(0, |m| m.len()),
+        pyramid: preview.pyramid,
+        color: viewerplus_core::color::ColorInfo::assumed_srgb(),
+        decode_time: Duration::ZERO,
+        pyramid_time: Duration::ZERO,
+    });
+    let requested_at = STATE.with_borrow(|s| s.requested_at);
+    show(ui, img);
+    STATE.with_borrow_mut(|s| {
+        s.preview_of = Some((path.to_path_buf(), scale));
+        // Keep timing the switch until the real image is on screen.
+        s.requested_at = requested_at;
+    });
+    ui.set_info_text(
+        format!("{} × {} · 미리보기 · 원본 여는 중…", preview.full_size.0, preview.full_size.1).into(),
+    );
+}
+
 fn show(ui: &AppWindow, img: Arc<LoadedImage>) {
     let switch_time = STATE.with_borrow_mut(|s| {
+        // Replacing a preview of the same file: keep what the user did with
+        // it, scaled to full-image coordinates.
+        let from_preview = match s.preview_of.take() {
+            Some((path, k)) if path == img.path && !s.fit_mode => {
+                s.view.map(|v| ViewState { zoom: v.zoom / k, cx: v.cx * k, cy: v.cy * k })
+            }
+            _ => None,
+        };
         s.current = Some(img.clone());
         s.uploaded = None;
+        if let Some(v) = from_preview {
+            s.view = Some(v);
+            s.fit_mode = false;
+            return s.requested_at.take().map(|t| t.elapsed());
+        }
         match s.carried_zoom.take() {
             Some(zoom) => {
                 s.view =
@@ -602,6 +752,9 @@ fn show(ui: &AppWindow, img: Arc<LoadedImage>) {
         s.requested_at.take().map(|t| t.elapsed())
     });
     ui.set_loading(false);
+    if STATE.with_borrow(|s| s.preview_of.is_none()) {
+        ui.set_loading_slow(false);
+    }
     ui.set_error_text("".into());
     ui.set_file_name(display_name(&img.path).into());
     ui.set_has_image(true);

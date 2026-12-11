@@ -160,6 +160,8 @@ export component AppWindow inherits Window {
     // Short notice shown at the bottom of the image area, e.g. "배경: 흰색".
     in property <string> toast-text;
     in property <string> error-file;
+    // The requested image has been decoding for over 10 seconds (NFR-SEC-02).
+    in property <bool> loading-slow;
     in property <bool> loading;
     in property <bool> is-maximized;
     in property <bool> mac-style;
@@ -528,6 +530,23 @@ export component AppWindow inherits Window {
                             Button { text: "다른 파일 열기"; clicked => { root.open-file(); } }
                             if root.can-page: Button { text: "다음 파일 →"; primary: true; clicked => { root.next-image(); } }
                         }
+                    }
+                }
+
+                if root.loading-slow: Rectangle {
+                    y: canvas.height - self.height - 56px;
+                    height: 40px;
+                    width: slow-row.preferred-width + 24px;
+                    border-radius: 8px;
+                    background: Theme.bar;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    slow-row := HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 6px;
+                        spacing: 10px;
+                        Text { text: "이 파일은 여는 데 오래 걸리고 있습니다"; color: Theme.fg; vertical-alignment: center; }
+                        Button { text: "건너뛰기 →"; clicked => { root.next-image(); } }
                     }
                 }
 

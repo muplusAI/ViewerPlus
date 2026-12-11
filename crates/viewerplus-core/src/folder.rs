@@ -22,25 +22,47 @@ pub fn is_supported(path: &Path) -> bool {
 /// Returns the supported images in the folder of `file`, sorted the way a
 /// person expects ("2.jpg" before "10.jpg"), and the index of `file` in it.
 pub fn sibling_images(file: &Path) -> (Vec<PathBuf>, usize) {
-    let Some(dir) = file.parent() else {
-        return (vec![file.to_path_buf()], 0);
-    };
-    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    let files = list_folder(&folder_of(file));
+    match position_in(&files, file) {
+        Some(index) => (files, index),
+        None => (vec![file.to_path_buf()], 0),
+    }
+}
+
+/// The folder a file is in ("." for a bare file name).
+pub fn folder_of(file: &Path) -> PathBuf {
+    match file.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
+/// Supported images in `dir`, in natural order.
+pub fn list_folder(dir: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|entries| {
             entries
                 .filter_map(Result::ok)
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || t.is_symlink()))
                 .map(|e| e.path())
-                .filter(|p| p.is_file() && is_supported(p))
+                .filter(|p| is_supported(p))
                 .collect()
         })
         .unwrap_or_default();
     files.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
+    files
+}
+
+/// Index of `file` in `files`, comparing file names.
+pub fn position_in(files: &[PathBuf], file: &Path) -> Option<usize> {
     let wanted = file_name(file);
-    match files.iter().position(|p| file_name(p) == wanted) {
-        Some(index) => (files, index),
-        None => (vec![file.to_path_buf()], 0),
-    }
+    files.iter().position(|p| file_name(p) == wanted)
+}
+
+/// Where `file` would sit in `files` by natural order (for a deleted file).
+pub fn insertion_point(files: &[PathBuf], file: &Path) -> usize {
+    let wanted = file_name(file);
+    files.partition_point(|p| natural_cmp(&file_name(p), &wanted) == std::cmp::Ordering::Less)
 }
 
 fn file_name(p: &Path) -> String {
@@ -100,6 +122,23 @@ mod tests {
         names.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(names, ["a.png", "img1.png", "IMG2.png", "img02b.png", "img10.png"]);
         assert_eq!(natural_cmp("x", "x"), Ordering::Equal);
+    }
+
+    #[test]
+    fn listing_and_positions() {
+        let dir = std::env::temp_dir().join(format!("viewerplus-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["b10.png", "b2.png", "a.JPG", "notes.txt"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let files = list_folder(&dir);
+        let names: Vec<_> = files.iter().map(|p| file_name(p)).collect();
+        assert_eq!(names, ["a.JPG", "b2.png", "b10.png"]);
+        assert_eq!(position_in(&files, &dir.join("b10.png")), Some(2));
+        assert_eq!(insertion_point(&files, &dir.join("b5.png")), 2);
+        let (_, index) = sibling_images(&dir.join("b2.png"));
+        assert_eq!(index, 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
