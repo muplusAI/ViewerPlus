@@ -11,6 +11,7 @@ pub mod anim;
 pub mod cicp;
 pub mod color;
 pub mod decode;
+pub mod fileops;
 pub mod folder;
 pub mod formats;
 pub mod heif;

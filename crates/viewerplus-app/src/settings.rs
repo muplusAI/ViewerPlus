@@ -87,6 +87,8 @@ pub struct Settings {
     /// Convert to the monitor profile (otherwise to sRGB).
     pub use_monitor_profile: bool,
     pub untagged: UntaggedSetting,
+    /// Folder last used for "Copy to" / "Move to".
+    pub last_target_folder: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -192,6 +194,7 @@ impl Default for Settings {
             color_managed: true,
             use_monitor_profile: true,
             untagged: UntaggedSetting::Srgb,
+            last_target_folder: None,
         }
     }
 }

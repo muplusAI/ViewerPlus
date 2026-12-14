@@ -168,6 +168,9 @@ pub fn all_cards(s: &Settings, page: &PageInfo) -> Vec<Card> {
         ("I · F · Tab(T)", "Info panel · thumbnail strip · toolbar"),
         ("B · K", "Change background · keep zoom"),
         ("F2", "Rename"),
+        ("Ctrl+S · F8 · F7", "Save rotation · copy · move"),
+        ("Delete · Ctrl+E", "Trash · show in folder"),
+        ("Ctrl+C · Ctrl+Shift+C", "Copy image · copy path"),
         ("Enter · F11", "Full screen"),
         ("Ctrl+,", "Settings"),
     ] {
