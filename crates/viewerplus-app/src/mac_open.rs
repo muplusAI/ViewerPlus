@@ -7,6 +7,9 @@
 //! no API for it, so the method is added to winit's delegate class at start-up,
 //! before the event loop runs.
 
+// Calling the Objective-C runtime needs unsafe code; kept to this module.
+#![allow(unsafe_code)]
+
 use std::path::PathBuf;
 use std::sync::Mutex;
 
