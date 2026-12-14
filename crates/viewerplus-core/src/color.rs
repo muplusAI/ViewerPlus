@@ -102,12 +102,12 @@ impl ColorInfo {
         ColorInfo { source: "sRGB".into(), target: "sRGB".into(), converted: false, problem: None }
     }
 
-    /// Short Korean label for the status bar.
+    /// Short English label for the status bar (the app translates it).
     pub fn label(&self) -> String {
         let mut text =
             if self.converted { format!("{} → {}", self.source, self.target) } else { self.source.clone() };
         if let Some(p) = &self.problem {
-            text.push_str(&format!(" (색 프로파일 무시: {p})"));
+            text.push_str(&format!(" (colour profile ignored: {p})"));
         }
         text
     }
@@ -128,8 +128,8 @@ pub fn convert_with(
 ) -> ColorInfo {
     if !options.enabled {
         return ColorInfo {
-            source: "색 관리 꺼짐".into(),
-            target: "모니터".into(),
+            source: "colour management off".into(),
+            target: "monitor".into(),
             converted: false,
             problem: None,
         };
@@ -140,7 +140,7 @@ pub fn convert_with(
         match Profile::new_icc(icc) {
             Ok(p) if p.color_space() == ColorSpaceSignature::RgbData => source = Some(p),
             Ok(p) => problem = Some(format!("{:?}", p.color_space())),
-            Err(_) => problem = Some("읽을 수 없는 ICC".into()),
+            Err(_) => problem = Some("unreadable ICC".into()),
         }
     }
     // No usable embedded profile: the "untagged" setting decides.
@@ -151,8 +151,8 @@ pub fn convert_with(
             Untagged::DisplayP3 => source = display_p3(),
             Untagged::AsIs => {
                 return ColorInfo {
-                    source: "프로파일 없음(변환 안 함)".into(),
-                    target: "모니터".into(),
+                    source: "no profile (not converted)".into(),
+                    target: "monitor".into(),
                     converted: false,
                     problem,
                 };
@@ -160,13 +160,13 @@ pub fn convert_with(
         }
     }
     let source_name = match &source {
-        Some(_) if untagged => "Display P3(프로파일 없음, 설정)".into(),
+        Some(_) if untagged => "Display P3 (no profile, setting)".into(),
         Some(p) => profile_name(p),
         None if icc.is_some() => "sRGB".into(),
-        None => "sRGB(프로파일 없음)".into(),
+        None => "sRGB (no profile)".into(),
     };
     let source_is_srgb = source.is_none() || is_srgb_name(&source_name);
-    let target_name = display.map_or_else(|| "sRGB".to_string(), |d| format!("모니터: {}", d.name));
+    let target_name = display.map_or_else(|| "sRGB".to_string(), |d| format!("monitor: {}", d.name));
     let info = |converted| ColorInfo {
         source: source_name.clone(),
         target: target_name.clone(),
@@ -198,7 +198,7 @@ pub fn convert_with(
         ) {
             Ok(t) => t,
             Err(_) => {
-                return ColorInfo { problem: Some("변환을 만들 수 없음".into()), ..info(false) };
+                return ColorInfo { problem: Some("cannot build the conversion".into()), ..info(false) };
             }
         };
 

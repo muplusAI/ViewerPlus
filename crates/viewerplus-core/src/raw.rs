@@ -66,7 +66,7 @@ pub fn decode_raw(path: &Path) -> Result<(DynamicImage, RawSourceKind), String> 
     let raw_orientation = Orientation::from_exif(raw.orientation.to_u16() as u8);
     let developed = RawDevelop::default().develop_intermediate(&raw).map_err(|e| e.to_string())?;
     let mut image =
-        developed.to_dynamic_image().ok_or_else(|| "RAW 현상 결과를 만들 수 없습니다".to_string())?;
+        developed.to_dynamic_image().ok_or_else(|| "cannot build the developed image".to_string())?;
     if let Some(o) = raw_orientation.or(orientation) {
         image.apply_orientation(o);
     }

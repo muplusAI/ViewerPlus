@@ -4,9 +4,15 @@
 //! Content of the settings page (UI 10.3): categories, the cards in each,
 //! search across all of them, and what each choice changes in `Settings`.
 
+use crate::i18n::{t, tf};
 use crate::settings::{Background, LanguageSetting, Settings, ThemeSetting, UntaggedSetting};
 
-pub const CATEGORIES: [&str; 6] = ["일반", "보기", "색 관리", "단축키", "개인정보", "정보"];
+pub const CATEGORIES: [&str; 6] = ["General", "View", "Colour", "Shortcuts", "Privacy", "About"];
+
+/// Category names in the current language.
+pub fn category_names() -> Vec<&'static str> {
+    CATEGORIES.iter().map(|c| t(c)).collect()
+}
 
 /// One card, independent of Slint so it can be tested.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,18 +31,10 @@ fn choice(
     id: &'static str,
     title: &str,
     desc: &str,
-    options: &[&'static str],
+    options: Vec<&'static str>,
     selected: usize,
 ) -> Card {
-    Card {
-        category,
-        id,
-        title: title.into(),
-        desc: desc.into(),
-        options: options.to_vec(),
-        selected,
-        action: "",
-    }
+    Card { category, id, title: title.into(), desc: desc.into(), options, selected, action: "" }
 }
 
 fn info(category: usize, id: &'static str, title: &str, desc: &str) -> Card {
@@ -53,125 +51,151 @@ pub struct PageInfo {
     pub cache_bytes: u64,
 }
 
-/// Every card, in page order.
+/// Every card, in page order, in the current language.
 pub fn all_cards(s: &Settings, page: &PageInfo) -> Vec<Card> {
     let on_off = |b: bool| if b { 0 } else { 1 };
+    let opts = |list: &[&'static str]| -> Vec<&'static str> { list.iter().map(|o| t(o)).collect() };
+    let on_off_opts = || opts(&["On", "Off"]);
     let monitor = match &page.monitor_profile {
-        Some(name) => format!("지금 모니터: {name}"),
-        None => "지금 모니터: sRGB(또는 알 수 없음)".to_string(),
+        Some(name) => tf("This monitor: {name}", &[("name", name)]),
+        None => t("This monitor: sRGB (or unknown)").to_string(),
     };
     let mut cards = vec![
-        choice(0, "theme", "테마", "기본은 다크입니다", &["다크", "라이트", "OS 따르기"], s.theme as usize),
+        choice(
+            0,
+            "theme",
+            t("Theme"),
+            t("Dark by default"),
+            opts(&["Dark", "Light", "Follow OS"]),
+            s.theme as usize,
+        ),
         choice(
             0,
             "language",
-            "언어 / Language",
-            "시스템 언어가 한국어가 아니면 영어로 보입니다",
-            &["시스템 따르기", "한국어", "English"],
+            "Language / 언어",
+            t("Follows the system: Korean on Korean systems, English otherwise"),
+            vec![t("Follow system"), "한국어", "English"],
             s.language as usize,
         ),
         choice(
             0,
             "toolbar",
-            "도구 막대",
-            "꺼 두면 창 버튼만 보이고 이미지가 꽉 찹니다 (Tab 또는 T로 전환)",
-            &["켜짐", "꺼짐"],
+            t("Toolbar"),
+            t("When off, only the window buttons show and the image fills the window (Tab or T)"),
+            on_off_opts(),
             on_off(s.toolbar_visible),
         ),
-        choice(0, "panel", "정보 패널", "오른쪽 정보 패널 (I)", &["열기", "닫기"], on_off(s.panel_open)),
-        choice(0, "strip", "썸네일 줄", "아래 썸네일 줄 (F)", &["보이기", "숨기기"], on_off(s.strip_visible)),
+        choice(
+            0,
+            "panel",
+            t("Info panel"),
+            t("Info panel on the right (I)"),
+            opts(&["Open", "Closed"]),
+            on_off(s.panel_open),
+        ),
+        choice(
+            0,
+            "strip",
+            t("Thumbnail strip"),
+            t("Thumbnail strip at the bottom (F)"),
+            opts(&["Show", "Hide"]),
+            on_off(s.strip_visible),
+        ),
         choice(
             1,
             "background",
-            "이미지 배경",
-            "테마와 따로 정합니다. 투명 부분은 체커보드로 보입니다 (B)",
-            &["체커보드", "검정", "회색", "흰색"],
+            t("Image background"),
+            t("Set apart from the theme. Transparent areas show a checkerboard (B)"),
+            opts(&["Checkerboard", "Black", "Grey", "White"]),
             s.background.ui_index() as usize,
         ),
         choice(
             1,
             "open_zoom",
-            "처음 열 때 배율",
+            t("Zoom when opening"),
             "",
-            &["창에 맞춤", "100%"],
+            opts(&["Fit to window", "100%"]),
             usize::from(s.open_actual_size),
         ),
         choice(
             1,
             "keep_zoom",
-            "다음 사진에서 배율 유지",
-            "켜면 확대한 배율 그대로 다음 사진을 봅니다 (K)",
-            &["켜짐", "꺼짐"],
+            t("Keep zoom for the next image"),
+            t("When on, the next image opens at the same zoom (K)"),
+            on_off_opts(),
             on_off(s.keep_zoom),
         ),
         choice(
             1,
             "wrap",
-            "마지막 사진 다음",
-            "폴더 끝에서 처음으로 돌아갈지 정합니다",
-            &["처음으로", "멈추기"],
+            t("After the last image"),
+            t("Whether to go back to the first image at the end of the folder"),
+            opts(&["Back to first", "Stop"]),
             on_off(s.wrap_around),
         ),
         choice(
             2,
             "color",
-            "색 관리",
-            "끄면 파일의 색 값을 그대로 화면에 보냅니다",
-            &["켜짐", "꺼짐"],
+            t("Colour management"),
+            t("When off, the file's colour values go to the screen unchanged"),
+            on_off_opts(),
             on_off(s.color_managed),
         ),
         choice(
             2,
             "monitor",
-            "모니터 색 프로파일로 변환",
+            t("Convert to the monitor profile"),
             &monitor,
-            &["모니터 프로파일", "sRGB로만"],
+            opts(&["Monitor profile", "sRGB only"]),
             on_off(s.use_monitor_profile),
         ),
         choice(
             2,
             "untagged",
-            "프로파일 없는 이미지",
-            "색 프로파일이 들어 있지 않은 이미지를 어떻게 볼지 정합니다",
-            &["sRGB로 간주", "Display P3로 간주", "변환 안 함"],
+            t("Images without a profile"),
+            t("How to show images that carry no colour profile"),
+            opts(&["Treat as sRGB", "Treat as Display P3", "Do not convert"]),
             s.untagged as usize,
         ),
     ];
     for (keys, what) in [
-        ("Ctrl+O · 끌어다 놓기", "열기"),
-        ("← → · PageUp/PageDown · Space", "이전 / 다음 사진"),
-        ("Home / End", "첫 / 마지막 사진"),
-        ("Ctrl+0 / Ctrl+1 / + −", "창에 맞춤 / 100% / 확대·축소"),
-        ("R / L · H / V", "회전 · 뒤집기 (보기만)"),
-        ("Space · , .", "움직이는 이미지: 재생·일시정지 · 프레임 이동"),
-        ("I · F · Tab(T)", "정보 패널 · 썸네일 줄 · 도구 막대"),
-        ("B · K", "배경 바꾸기 · 배율 유지"),
-        ("F2", "이름 바꾸기"),
-        ("Enter · F11", "전체 화면"),
-        ("Ctrl+,", "설정"),
+        ("Ctrl+O · Drag and drop", "Open"),
+        ("← → · PageUp/PageDown · Space", "Previous / next image"),
+        ("Home / End", "First / last image"),
+        ("Ctrl+0 / Ctrl+1 / + −", "Fit / 100% / zoom in·out"),
+        ("R / L · H / V", "Rotate · flip (view only)"),
+        ("Space · , .", "Animations: play·pause · step frames"),
+        ("I · F · Tab(T)", "Info panel · thumbnail strip · toolbar"),
+        ("B · K", "Change background · keep zoom"),
+        ("F2", "Rename"),
+        ("Enter · F11", "Full screen"),
+        ("Ctrl+,", "Settings"),
     ] {
-        cards.push(info(3, "shortcut", what, keys));
+        cards.push(info(3, "shortcut", t(what), t(keys)));
     }
     cards.push(info(
         4,
         "network",
-        "인터넷 접속",
-        "이 앱은 스스로 인터넷에 접속하지 않습니다. 업데이트 확인도 하지 않으며, '지도에서 보기'는 누를 때만 브라우저를 엽니다.",
+        t("Internet access"),
+        t("This app never goes online by itself. It does not check for updates, and 'View on map' opens your browser only when you click it."),
     ));
     cards.push(action(
         4,
         "clear_thumbs",
-        "썸네일 캐시",
-        &format!("폴더를 빨리 열기 위해 저장한 작은 그림: {}", crate::format_bytes(page.cache_bytes)),
-        "지우기",
+        t("Thumbnail cache"),
+        &tf(
+            "Small pictures saved to open folders faster: {size}",
+            &[("size", &crate::format_bytes(page.cache_bytes))],
+        ),
+        t("Clear"),
     ));
     cards.push(info(
         5,
         "version",
-        &format!("뷰어+ (Viewer+) {}", env!("CARGO_PKG_VERSION")),
-        "무료 오픈소스 · GPL-3.0-or-later · 후원으로 운영합니다",
+        &format!("{} {}", t("Viewer+"), env!("CARGO_PKG_VERSION")),
+        t("Free and open source · GPL-3.0-or-later · funded by donations"),
     ));
-    cards.push(action(5, "source", "소스 코드", "github.com/muplusAI/ViewerPlus", "열기"));
+    cards.push(action(5, "source", t("Source code"), "github.com/muplusAI/ViewerPlus", t("Open")));
     cards
 }
 
@@ -187,7 +211,7 @@ pub fn visible_cards(cards: Vec<Card>, category: usize, query: &str) -> Vec<Card
             c.title.to_lowercase().contains(&q)
                 || c.desc.to_lowercase().contains(&q)
                 || c.options.iter().any(|o| o.to_lowercase().contains(&q))
-                || CATEGORIES[c.category].contains(q.as_str())
+                || t(CATEGORIES[c.category]).to_lowercase().contains(q.as_str())
         })
         .collect()
 }
@@ -249,10 +273,10 @@ mod tests {
     #[test]
     fn search_spans_categories() {
         let s = Settings::default();
-        let found = visible_cards(all_cards(&s, &page()), 0, "배경");
+        let found = visible_cards(all_cards(&s, &page()), 0, "background");
         assert!(found.iter().any(|c| c.id == "background"));
         let general = visible_cards(all_cards(&s, &page()), 0, "");
         assert!(general.iter().all(|c| c.category == 0));
-        assert!(visible_cards(all_cards(&s, &page()), 0, "없는말").is_empty());
+        assert!(visible_cards(all_cards(&s, &page()), 0, "no such words").is_empty());
     }
 }

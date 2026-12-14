@@ -75,11 +75,11 @@ impl SortKey {
 
     pub fn label(self) -> &'static str {
         match self {
-            SortKey::Name => "이름",
-            SortKey::Modified => "수정한 날짜",
-            SortKey::Taken => "찍은 날짜",
-            SortKey::Size => "크기",
-            SortKey::Kind => "종류",
+            SortKey::Name => "Name",
+            SortKey::Modified => "Date modified",
+            SortKey::Taken => "Date taken",
+            SortKey::Size => "Size",
+            SortKey::Kind => "Type",
         }
     }
 }

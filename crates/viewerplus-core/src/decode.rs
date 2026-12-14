@@ -62,23 +62,20 @@ pub enum DecodeError {
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DecodeError::Io(e) => write!(f, "파일을 읽을 수 없습니다 / Cannot read file: {e}"),
+            DecodeError::Io(e) => write!(f, "Cannot read the file: {e}"),
             DecodeError::UnknownFormat => {
-                write!(f, "지원하지 않는 형식입니다 / Unsupported format")
+                write!(f, "Unsupported format")
             }
-            DecodeError::Image(e) => write!(f, "이미지를 해석할 수 없습니다 / Cannot decode image: {e}"),
-            DecodeError::Raw(e) => write!(f, "RAW 파일을 열 수 없습니다 / Cannot open RAW file: {e}"),
-            DecodeError::CodecMissing(format) => write!(
-                f,
-                "이 컴퓨터에 {format} 코덱이 없습니다. 파일이나 뷰어+의 문제가 아닙니다. / \
-                 This computer has no {format} codec. The file and Viewer+ are fine."
-            ),
-            DecodeError::PlatformUnsupported(format) => write!(
-                f,
-                "이 운영체제에서는 아직 {format}을(를) 열 수 없습니다. / {format} is not supported on this system yet."
-            ),
+            DecodeError::Image(e) => write!(f, "Cannot decode the image: {e}"),
+            DecodeError::Raw(e) => write!(f, "Cannot open the RAW file: {e}"),
+            DecodeError::CodecMissing(format) => {
+                write!(f, "This computer has no {format} codec. The file and Viewer+ are fine.")
+            }
+            DecodeError::PlatformUnsupported(format) => {
+                write!(f, "{format} is not supported on this system yet.")
+            }
             DecodeError::Other(format, e) => {
-                write!(f, "{format} 파일을 열 수 없습니다 / Cannot open {format} file: {e}")
+                write!(f, "Cannot open the {format} file: {e}")
             }
         }
     }
@@ -98,8 +95,8 @@ pub fn load_image(path: &Path, display: Option<&DisplayProfile>) -> Result<Loade
         let (decoded, kind) = crate::raw::decode_raw(path).map_err(DecodeError::Raw)?;
         let ext = path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
         let note = match kind {
-            crate::raw::RawSourceKind::EmbeddedPreview => "내장 미리보기",
-            crate::raw::RawSourceKind::Developed => "현상",
+            crate::raw::RawSourceKind::EmbeddedPreview => "embedded preview",
+            crate::raw::RawSourceKind::Developed => "developed",
         };
         let mut rgba = decoded.into_rgba8();
         let color = color::convert(&mut rgba, None, display);
@@ -166,7 +163,7 @@ fn load_special(
             let color = color::convert(&mut rgba, None, display);
             Ok(finish(
                 path,
-                format!("SVG ({} × {} 도면)", w.round(), h.round()),
+                format!("SVG ({} × {} drawing)", w.round(), h.round()),
                 file_size,
                 rgba,
                 color,

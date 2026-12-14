@@ -4,7 +4,13 @@
 fn main() {
     // Fluent widgets; dark or light is chosen at run time through
     // `Palette.color-scheme` to follow the theme setting.
-    let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
+    // `@tr()` strings are English; translations live in
+    // lang/<language>/LC_MESSAGES/viewerplus-app.po (no context, so the Rust
+    // side can read the same file, see src/i18n.rs).
+    let config = slint_build::CompilerConfiguration::new()
+        .with_style("fluent".into())
+        .with_bundled_translations("lang")
+        .with_default_translation_context(slint_build::DefaultTranslationContext::None);
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI should compile");
 
     // Embed the icon and version info in viewerplus.exe so Explorer and the
@@ -18,4 +24,5 @@ fn main() {
         res.compile().expect("embed Windows resources");
     }
     println!("cargo:rerun-if-changed=../../assets/icon/viewerplus.ico");
+    println!("cargo:rerun-if-changed=lang");
 }

@@ -44,10 +44,10 @@ impl Background {
 
     pub fn label(self) -> &'static str {
         match self {
-            Background::Checker => "배경: 체커보드",
-            Background::Black => "배경: 검정",
-            Background::Gray => "배경: 회색",
-            Background::White => "배경: 흰색",
+            Background::Checker => "Background: checkerboard",
+            Background::Black => "Background: black",
+            Background::Gray => "Background: grey",
+            Background::White => "Background: white",
         }
     }
 }

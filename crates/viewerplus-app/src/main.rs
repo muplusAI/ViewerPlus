@@ -13,6 +13,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod display;
+mod i18n;
 mod loader;
 mod settings;
 mod settings_page;
@@ -144,10 +145,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_toolbar_visible(settings.toolbar_visible);
     ui.set_panel_open(settings.panel_open);
     viewerplus_core::color::set_settings(settings.color());
-    let keys: Vec<slint::SharedString> =
-        viewerplus_core::folder::SortKey::ALL.iter().map(|k| k.label().into()).collect();
-    ui.set_sort_keys(Rc::new(VecModel::from(keys)).into());
-    show_sort(&ui, settings.sort, settings.sort_descending);
+    i18n::apply(settings.language);
     if let Some(p) = settings.window {
         ui.window().set_size(slint::PhysicalSize::new(p.width.max(480), p.height.max(320)));
     }
@@ -182,9 +180,7 @@ fn main() -> Result<(), slint::PlatformError> {
     connect_callbacks(&ui);
     install_window_hooks(&ui);
     apply_theme(&ui);
-    let categories: Vec<slint::SharedString> =
-        settings_page::CATEGORIES.iter().map(|c| (*c).into()).collect();
-    ui.set_settings_categories(Rc::new(VecModel::from(categories)).into());
+    fill_language_texts(&ui);
     install_frame_hooks(&ui, started, options.startup_bench);
 
     if options.file.is_none() && options.startup_bench {
@@ -212,10 +208,10 @@ fn connect_callbacks(ui: &AppWindow) {
     ui.on_open_file(move || {
         let Some(ui) = w.upgrade() else { return };
         let picked = rfd::FileDialog::new()
-            .set_title("이미지 열기 / Open image")
-            .add_filter("이미지 / Images", &all_extensions())
-            .add_filter("카메라 RAW / Camera RAW", viewerplus_core::raw::RAW_EXTENSIONS)
-            .add_filter("모든 파일 / All files", &["*"])
+            .set_title(i18n::t("Open image"))
+            .add_filter(i18n::t("Images"), &all_extensions())
+            .add_filter(i18n::t("Camera RAW"), viewerplus_core::raw::RAW_EXTENSIONS)
+            .add_filter(i18n::t("All files"), &["*"])
             .pick_file();
         if let Some(path) = picked {
             open_path(&ui, &path);
@@ -330,7 +326,7 @@ fn connect_callbacks(ui: &AppWindow) {
             s.settings.background
         });
         ui.set_background_mode(background.ui_index());
-        toast(&ui, background.label());
+        toast(&ui, i18n::t(background.label()));
     });
 
     let w = ui.as_weak();
@@ -341,7 +337,10 @@ fn connect_callbacks(ui: &AppWindow) {
             s.settings.save();
             s.settings.keep_zoom
         });
-        toast(&ui, if on { "다음 사진에서 배율 유지" } else { "다음 사진은 화면에 맞춤" });
+        toast(
+            &ui,
+            i18n::t(if on { "Keep zoom for the next image" } else { "Fit the next image to the window" }),
+        );
     });
 
     let w = ui.as_weak();
@@ -440,7 +439,7 @@ fn connect_callbacks(ui: &AppWindow) {
                 if let Some(dir) = thumbnail_dir() {
                     let _ = std::fs::remove_dir_all(dir);
                 }
-                toast(&ui, "썸네일 캐시를 지웠습니다");
+                toast(&ui, i18n::t("Thumbnail cache cleared"));
             }
             "source" => open_url("https://github.com/muplusAI/ViewerPlus"),
             _ => {}
@@ -758,7 +757,7 @@ fn step(ui: &AppWindow, delta: isize) {
         let len = s.files.len() as isize;
         let next = s.index as isize + delta;
         if !s.settings.wrap_around && !(0..len).contains(&next) {
-            return Err(Some(if delta > 0 { "마지막 사진입니다" } else { "첫 사진입니다" }));
+            return Err(Some(if delta > 0 { "This is the last image" } else { "This is the first image" }));
         }
         s.index = next.rem_euclid(len) as usize;
         s.direction = delta.signum();
@@ -769,7 +768,7 @@ fn step(ui: &AppWindow, delta: isize) {
             carry_zoom();
             request(ui, path);
         }
-        Err(Some(message)) => toast(ui, message),
+        Err(Some(message)) => toast(ui, i18n::t(message)),
         Err(None) => {}
     }
 }
@@ -1026,7 +1025,7 @@ fn show_preview(ui: &AppWindow, path: &Path, preview: viewerplus_core::preview::
     let scale = preview.full_size.0 as f32 / preview.pyramid.width().max(1) as f32;
     let img = Arc::new(LoadedImage {
         path: path.to_path_buf(),
-        format: "미리보기 · 원본 여는 중…".into(),
+        format: i18n::t("Preview · opening the original…").into(),
         file_size: std::fs::metadata(path).map_or(0, |m| m.len()),
         pyramid: preview.pyramid,
         color: viewerplus_core::color::ColorInfo::assumed_srgb(),
@@ -1043,7 +1042,13 @@ fn show_preview(ui: &AppWindow, path: &Path, preview: viewerplus_core::preview::
         s.requested_at = requested_at;
     });
     ui.set_info_text(
-        format!("{} × {} · 미리보기 · 원본 여는 중…", preview.full_size.0, preview.full_size.1).into(),
+        format!(
+            "{} × {} · {}",
+            preview.full_size.0,
+            preview.full_size.1,
+            i18n::t("Preview · opening the original…")
+        )
+        .into(),
     );
 }
 
@@ -1169,16 +1174,17 @@ fn update_info(ui: &AppWindow, switch_time: Option<Duration>) {
     STATE.with_borrow(|s| {
         let Some(img) = &s.current else { return };
         let mut info = format!(
-            "{} · {} × {} · {} · {} · 디코딩 {} ms",
-            img.format,
+            "{} · {} × {} · {} · {} · {} {} ms",
+            i18n::localize(&img.format),
             img.width(),
             img.height(),
             format_bytes(img.file_size),
-            img.color.label(),
+            i18n::localize(&img.color.label()),
+            i18n::t("decode"),
             img.decode_time.as_millis()
         );
         if let Some(t) = switch_time {
-            info.push_str(&format!(" · 전환 {} ms", t.as_millis()));
+            info.push_str(&format!(" · {} {} ms", i18n::t("switch"), t.as_millis()));
         }
         ui.set_info_text(info.into());
         ui.set_position_text(format_position(s.index, s.files.len()).into());
@@ -1370,7 +1376,7 @@ fn update_panel(ui: &AppWindow) {
         m
     });
     let row = |label: &str, value: Option<String>| {
-        value.filter(|v| !v.is_empty()).map(|v| InfoRow { label: label.into(), value: v.into() })
+        value.filter(|v| !v.is_empty()).map(|v| InfoRow { label: i18n::t(label).into(), value: v.into() })
     };
     let fs_meta = std::fs::metadata(&img.path).ok();
     let modified = fs_meta.as_ref().and_then(|m| m.modified().ok()).map(|t| {
@@ -1379,40 +1385,42 @@ fn update_panel(ui: &AppWindow) {
     });
     let folder_text = img.path.parent().map(|p| p.display().to_string());
     let file_rows: Vec<InfoRow> = [
-        row("이름", Some(display_name(&img.path))),
-        row("폴더", folder_text),
-        row("형식", Some(img.format.clone())),
-        row("크기", Some(format!("{} × {} px", img.width(), img.height()))),
-        row("용량", Some(format_bytes(img.file_size))),
-        row("수정한 날짜", modified),
-        row("색", Some(img.color.label())),
+        row("Name", Some(display_name(&img.path))),
+        row("Folder", folder_text),
+        row("Format", Some(i18n::localize(&img.format))),
+        row("Dimensions", Some(format!("{} × {} px", img.width(), img.height()))),
+        row("File size", Some(format_bytes(img.file_size))),
+        row("Date modified", modified),
+        row("Colour", Some(i18n::localize(&img.color.label()))),
     ]
     .into_iter()
     .flatten()
     .collect();
     let shot_rows: Vec<InfoRow> = [
-        row("카메라", meta.camera.clone()),
-        row("렌즈", meta.lens.clone()),
-        row("초점 거리", meta.focal_length.clone()),
-        row("조리개", meta.aperture.clone()),
-        row("셔터", meta.exposure.clone()),
-        row("감도", meta.iso.clone()),
-        row("찍은 시각", meta.taken.clone()),
-        row("소프트웨어", meta.software.clone()),
+        row("Camera", meta.camera.clone()),
+        row("Lens", meta.lens.clone()),
+        row("Focal length", meta.focal_length.as_deref().map(i18n::localize)),
+        row("Aperture", meta.aperture.clone()),
+        row("Shutter", meta.exposure.clone()),
+        row("ISO", meta.iso.clone()),
+        row("Date taken", meta.taken.clone()),
+        row("Software", meta.software.clone()),
     ]
     .into_iter()
     .flatten()
     .collect();
     let mut sections =
-        vec![InfoSection { title: "파일".into(), rows: Rc::new(VecModel::from(file_rows)).into() }];
+        vec![InfoSection { title: i18n::t("File").into(), rows: Rc::new(VecModel::from(file_rows)).into() }];
     if !shot_rows.is_empty() {
-        sections
-            .push(InfoSection { title: "촬영".into(), rows: Rc::new(VecModel::from(shot_rows)).into() });
+        sections.push(InfoSection {
+            title: i18n::t("Shot").into(),
+            rows: Rc::new(VecModel::from(shot_rows)).into(),
+        });
     }
     ui.set_info_sections(Rc::new(VecModel::from(sections)).into());
     match meta.gps {
         Some(g) => {
-            let alt = g.altitude.map(|a| format!("\n고도 {a:.0} m")).unwrap_or_default();
+            let alt = g.altitude.map(|a| format!("\n{} {a:.0} m", i18n::t("Altitude"))).unwrap_or_default();
             ui.set_gps_text(format!("{}{alt}", g.label()).into());
             ui.set_has_gps(true);
         }
@@ -1428,20 +1436,20 @@ fn request_strip(ui: &AppWindow, mode: i32) {
     let mode = if mode == 0 { StripMode::Location } else { StripMode::All };
     let (title, text, button) = match mode {
         StripMode::Location => (
-            "위치 정보를 지울까요?",
-            "이 파일에서 GPS 위치만 지우고 같은 파일에 저장합니다. 사진은 다시 압축하지 않으므로 화질은 그대로입니다. 되돌릴 수 없습니다.",
-            "위치 지우기",
+            "Remove the location?",
+            "Removes only the GPS location from this file and saves it in place. The photo is not compressed again, so the quality stays the same. This cannot be undone.",
+            "Remove location",
         ),
         StripMode::All => (
-            "모든 메타데이터를 지울까요?",
-            "카메라, 촬영 정보, 위치, 프로그램 정보 등을 모두 지우고 같은 파일에 저장합니다. 색 프로파일과 사진 방향은 남깁니다. 화질은 그대로이며, 되돌릴 수 없습니다.",
-            "모두 지우기",
+            "Remove all metadata?",
+            "Removes the camera, shot details, location, software and other metadata and saves the file in place. The colour profile and orientation stay. The quality stays the same. This cannot be undone.",
+            "Remove all",
         ),
     };
     STATE.with_borrow_mut(|s| s.pending_strip = Some((path, mode)));
-    ui.set_confirm_title(title.into());
-    ui.set_confirm_text(text.into());
-    ui.set_confirm_button(button.into());
+    ui.set_confirm_title(i18n::t(title).into());
+    ui.set_confirm_text(i18n::t(text).into());
+    ui.set_confirm_button(i18n::t(button).into());
     ui.set_confirm_open(true);
 }
 
@@ -1449,16 +1457,31 @@ fn run_strip(ui: &AppWindow) {
     let Some((path, mode)) = STATE.with_borrow_mut(|s| s.pending_strip.take()) else { return };
     match viewerplus_core::strip::strip_metadata(&path, mode) {
         Ok(()) => {
-            toast(ui, "저장했습니다 / Saved");
+            toast(ui, i18n::t("Saved"));
             STATE.with_borrow_mut(|s| s.metadata = None);
             update_panel(ui);
         }
-        Err(e) => toast(ui, &format!("저장하지 못했습니다: {e}")),
+        Err(e) => {
+            toast(ui, &i18n::tf("Could not save: {error}", &[("error", &i18n::localize(&e.to_string()))]))
+        }
     }
 }
 
+/// Texts built in Rust that the UI keeps: sort names and settings categories.
+/// Called at start-up and when the language changes.
+fn fill_language_texts(ui: &AppWindow) {
+    let keys: Vec<slint::SharedString> =
+        viewerplus_core::folder::SortKey::ALL.iter().map(|k| i18n::t(k.label()).into()).collect();
+    ui.set_sort_keys(Rc::new(VecModel::from(keys)).into());
+    let categories: Vec<slint::SharedString> =
+        settings_page::category_names().into_iter().map(Into::into).collect();
+    ui.set_settings_categories(Rc::new(VecModel::from(categories)).into());
+    let (sort, descending) = STATE.with_borrow(|s| (s.settings.sort, s.settings.sort_descending));
+    show_sort(ui, sort, descending);
+}
+
 fn show_sort(ui: &AppWindow, key: SortKeySetting, descending: bool) {
-    let label = key.to_core().label();
+    let label = i18n::t(key.to_core().label());
     ui.set_sort_label(format!("{label} {}", if descending { "↓" } else { "↑" }).into());
     ui.set_sort_index(key.index() as i32);
     ui.set_sort_descending(descending);
@@ -1540,6 +1563,12 @@ fn change_setting(ui: &AppWindow, id: &str, index: usize) {
     if after.theme != before.theme {
         apply_theme(ui);
     }
+    if after.language != before.language {
+        i18n::apply(after.language);
+        fill_language_texts(ui);
+        update_panel(ui);
+        update_info(ui, None);
+    }
     if after.toolbar_visible != before.toolbar_visible {
         ui.set_toolbar_visible(after.toolbar_visible);
     }
@@ -1572,21 +1601,47 @@ fn change_setting(ui: &AppWindow, id: &str, index: usize) {
     fill_settings(ui);
 }
 
+/// A decode error in the current language.
+fn error_text(error: &DecodeError) -> String {
+    use i18n::{localize, tf};
+    match error {
+        DecodeError::CodecMissing(format) => {
+            tf("This computer has no {format} codec. The file and Viewer+ are fine.", &[("format", format)])
+        }
+        DecodeError::PlatformUnsupported(format) => {
+            tf("{format} is not supported on this system yet.", &[("format", format)])
+        }
+        DecodeError::Other(format, e) => {
+            tf("Cannot open the {format} file: {error}", &[("format", format), ("error", &localize(e))])
+        }
+        other => localize(&other.to_string()),
+    }
+}
+
 /// Error screen text, extra button label and its link for a failed file.
 fn error_screen(error: &DecodeError) -> (String, &'static str, Option<&'static str>) {
+    let text = error_text(error);
     match error {
         DecodeError::CodecMissing(format) if cfg!(windows) => (
             format!(
-                "{error}\nWindows에서 {format} 사진을 보려면 Microsoft Store의 'HEVC 비디오 확장'과 \
-                 'HEIF 이미지 확장'이 필요합니다. 설치한 뒤 다시 열어 주세요."
+                "{text}\n{}",
+                i18n::tf(
+                    "To view {format} photos on Windows, install 'HEVC Video Extensions' and 'HEIF Image Extensions' from the Microsoft Store, then open the file again.",
+                    &[("format", format)]
+                )
             ),
-            "Microsoft Store에서 받기",
+            i18n::t("Get it from Microsoft Store"),
             Some(HEVC_STORE_URL),
         ),
-        DecodeError::PlatformUnsupported(_) => {
-            (format!("{error}\nLinux용 HEIC 지원(시스템 libheif)은 다음 버전에 들어갑니다."), "", None)
-        }
-        _ => (error.to_string(), "", None),
+        DecodeError::PlatformUnsupported(_) => (
+            format!(
+                "{text}\n{}",
+                i18n::t("HEIC support on Linux (system libheif) comes in the next version.")
+            ),
+            "",
+            None,
+        ),
+        _ => (text, "", None),
     }
 }
 
@@ -1701,7 +1756,7 @@ fn step_frame(ui: &AppWindow, delta: i32) {
     });
     match frame {
         Some(f) => show_frame(ui, f),
-        None if delta < 0 => toast(ui, "이 애니메이션은 커서 뒤로 넘길 수 없습니다 / Too large to step back"),
+        None if delta < 0 => toast(ui, i18n::t("This animation is too large to step back")),
         None => {}
     }
 }
@@ -1710,13 +1765,13 @@ fn step_frame(ui: &AppWindow, delta: i32) {
 fn rename_current(new_name: &str) -> Result<(), String> {
     let new_name = new_name.trim();
     if new_name.is_empty() {
-        return Err("이름을 입력하세요 / Enter a name".into());
+        return Err(i18n::t("Enter a name").into());
     }
     if new_name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
-        return Err("쓸 수 없는 문자가 있습니다: / \\ : * ? \" < > |".into());
+        return Err(format!("{} / \\ : * ? \" < > |", i18n::t("Names cannot contain:")));
     }
     STATE.with_borrow_mut(|s| {
-        let current = s.current.take().ok_or_else(|| "열린 이미지가 없습니다".to_string())?;
+        let current = s.current.take().ok_or_else(|| i18n::t("No image is open").to_string())?;
         let old = current.path.clone();
         let new = old.with_file_name(new_name);
         if new == old {
@@ -1725,11 +1780,11 @@ fn rename_current(new_name: &str) -> Result<(), String> {
         }
         if new.exists() {
             s.current = Some(current);
-            return Err("같은 이름의 파일이 이미 있습니다 / A file with that name exists".into());
+            return Err(i18n::t("A file with that name already exists").into());
         }
         if let Err(e) = std::fs::rename(&old, &new) {
             s.current = Some(current);
-            return Err(format!("이름을 바꿀 수 없습니다: {e}"));
+            return Err(i18n::tf("Cannot rename: {error}", &[("error", &e)]));
         }
         s.cache.retain(|c| c.path != old);
         let mut img = Arc::unwrap_or_clone(current);

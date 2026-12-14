@@ -1,0 +1,536 @@
+# Korean translation of Viewer+ (뷰어+).
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Source strings are English: @tr() in ui/app.slint and i18n::t() in src/*.rs.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+# --- app.slint ---
+msgid "Close"
+msgstr "닫기"
+
+msgid "Minimize"
+msgstr "최소화"
+
+msgid "Maximize"
+msgstr "최대화"
+
+msgid "Restore"
+msgstr "이전 크기로"
+
+msgid "Open (Ctrl+O)"
+msgstr "열기 (Ctrl+O)"
+
+msgid "Open"
+msgstr "열기"
+
+msgid "Sort"
+msgstr "정렬"
+
+msgid "↓ Descending (switch)"
+msgstr "↓ 내림차순 (바꾸기)"
+
+msgid "↑ Ascending (switch)"
+msgstr "↑ 오름차순 (바꾸기)"
+
+msgid "Settings (Ctrl+,)"
+msgstr "설정 (Ctrl+,)"
+
+msgid "Settings"
+msgstr "설정"
+
+msgid "Info (I)"
+msgstr "정보 패널 (I)"
+
+msgid "Info"
+msgstr "정보"
+
+msgid "Rotate left (L)"
+msgstr "왼쪽으로 회전 (L)"
+
+msgid "Rotate right (R)"
+msgstr "오른쪽으로 회전 (R)"
+
+msgid "Fit (Ctrl+0)"
+msgstr "화면 맞춤 (Ctrl+0)"
+
+msgid "Fit"
+msgstr "맞춤"
+
+msgid "Actual size (Ctrl+1)"
+msgstr "실제 크기 (Ctrl+1)"
+
+msgid "Previous image"
+msgstr "이전 이미지"
+
+msgid "Next image"
+msgstr "다음 이미지"
+
+msgid "Opening…"
+msgstr "여는 중…"
+
+msgid "Drop an image here or open one (Ctrl+O)"
+msgstr "이미지를 끌어다 놓거나 열기 (Ctrl+O)"
+
+msgid "Cannot open this file"
+msgstr "이 파일을 열 수 없습니다"
+
+msgid "Open another file"
+msgstr "다른 파일 열기"
+
+msgid "Next file →"
+msgstr "다음 파일 →"
+
+msgid "This file is taking a long time to open"
+msgstr "이 파일은 여는 데 오래 걸리고 있습니다"
+
+msgid "Skip →"
+msgstr "건너뛰기 →"
+
+msgid "📍 This photo contains its location"
+msgstr "📍 이 사진에는 위치 정보가 있습니다"
+
+msgid "View on map"
+msgstr "지도에서 보기"
+
+msgid "Remove location"
+msgstr "위치 지우기"
+
+msgid "Remove all metadata…"
+msgstr "모든 메타데이터 지우기…"
+
+msgid "Cancel"
+msgstr "취소"
+
+msgid "← Back"
+msgstr "← 돌아가기"
+
+msgid "⌕ Search settings (e.g. background, shortcuts, colour)"
+msgstr "⌕ 설정 검색 (예: 배경, 단축키, 색)"
+
+msgid "No matching settings"
+msgstr "찾는 설정이 없습니다"
+
+msgid "Rename"
+msgstr "이름 바꾸기"
+
+msgid "New file name"
+msgstr "새 파일 이름"
+
+msgid "Viewer+"
+msgstr "뷰어+"
+
+# --- Rust (src/*.rs, core phrases) ---
+msgid "A file with that name already exists"
+msgstr "같은 이름의 파일이 이미 있습니다"
+
+msgid "After the last image"
+msgstr "마지막 사진 다음"
+
+msgid "All files"
+msgstr "모든 파일"
+
+msgid "Altitude"
+msgstr "고도"
+
+msgid "Camera RAW"
+msgstr "카메라 RAW"
+
+msgid "Clear"
+msgstr "지우기"
+
+msgid "Colour management"
+msgstr "색 관리"
+
+msgid "Convert to the monitor profile"
+msgstr "모니터 색 프로파일로 변환"
+
+msgid "Dark by default"
+msgstr "기본은 다크입니다"
+
+msgid "Enter a name"
+msgstr "이름을 입력하세요"
+
+msgid "File"
+msgstr "파일"
+
+msgid "Follow system"
+msgstr "시스템 따르기"
+
+msgid "Follows the system: Korean on Korean systems, English otherwise"
+msgstr "시스템 언어가 한국어가 아니면 영어로 보입니다"
+
+msgid "Free and open source · GPL-3.0-or-later · funded by donations"
+msgstr "무료 오픈소스 · GPL-3.0-or-later · 후원으로 운영합니다"
+
+msgid "Get it from Microsoft Store"
+msgstr "Microsoft Store에서 받기"
+
+msgid "HEIC support on Linux (system libheif) comes in the next version."
+msgstr "Linux용 HEIC 지원(시스템 libheif)은 다음 버전에 들어갑니다."
+
+msgid "How to show images that carry no colour profile"
+msgstr "색 프로파일이 들어 있지 않은 이미지를 어떻게 볼지 정합니다"
+
+msgid "Image background"
+msgstr "이미지 배경"
+
+msgid "Images without a profile"
+msgstr "프로파일 없는 이미지"
+
+msgid "Images"
+msgstr "이미지"
+
+msgid "Info panel on the right (I)"
+msgstr "오른쪽 정보 패널 (I)"
+
+msgid "Info panel"
+msgstr "정보 패널"
+
+msgid "Internet access"
+msgstr "인터넷 접속"
+
+msgid "Keep zoom for the next image"
+msgstr "다음 사진에서 배율 유지"
+
+msgid "Fit the next image to the window"
+msgstr "다음 사진은 화면에 맞춤"
+
+msgid "Names cannot contain:"
+msgstr "쓸 수 없는 문자가 있습니다:"
+
+msgid "No image is open"
+msgstr "열린 이미지가 없습니다"
+
+msgid "Open image"
+msgstr "이미지 열기"
+
+msgid "Preview · opening the original…"
+msgstr "미리보기 · 원본 여는 중…"
+
+msgid "Saved"
+msgstr "저장했습니다"
+
+msgid "Set apart from the theme. Transparent areas show a checkerboard (B)"
+msgstr "테마와 따로 정합니다. 투명 부분은 체커보드로 보입니다 (B)"
+
+msgid "Shot"
+msgstr "촬영"
+
+msgid "Source code"
+msgstr "소스 코드"
+
+msgid "Theme"
+msgstr "테마"
+
+msgid "This animation is too large to step back"
+msgstr "이 애니메이션은 커서 뒤로 넘길 수 없습니다"
+
+msgid "This app never goes online by itself. It does not check for updates, and 'View on map' opens your browser only when you click it."
+msgstr "이 앱은 스스로 인터넷에 접속하지 않습니다. 업데이트 확인도 하지 않으며, '지도에서 보기'는 누를 때만 브라우저를 엽니다."
+
+msgid "This monitor: sRGB (or unknown)"
+msgstr "지금 모니터: sRGB(또는 알 수 없음)"
+
+msgid "This monitor: {name}"
+msgstr "지금 모니터: {name}"
+
+msgid "Thumbnail cache cleared"
+msgstr "썸네일 캐시를 지웠습니다"
+
+msgid "Thumbnail cache"
+msgstr "썸네일 캐시"
+
+msgid "Thumbnail strip at the bottom (F)"
+msgstr "아래 썸네일 줄 (F)"
+
+msgid "Thumbnail strip"
+msgstr "썸네일 줄"
+
+msgid "Toolbar"
+msgstr "도구 막대"
+
+msgid "When off, only the window buttons show and the image fills the window (Tab or T)"
+msgstr "꺼 두면 창 버튼만 보이고 이미지가 꽉 찹니다 (Tab 또는 T로 전환)"
+
+msgid "When off, the file's colour values go to the screen unchanged"
+msgstr "끄면 파일의 색 값을 그대로 화면에 보냅니다"
+
+msgid "When on, the next image opens at the same zoom (K)"
+msgstr "켜면 확대한 배율 그대로 다음 사진을 봅니다 (K)"
+
+msgid "Whether to go back to the first image at the end of the folder"
+msgstr "폴더 끝에서 처음으로 돌아갈지 정합니다"
+
+msgid "Zoom when opening"
+msgstr "처음 열 때 배율"
+
+msgid "decode"
+msgstr "디코딩"
+
+msgid "switch"
+msgstr "전환"
+
+msgid "Cannot open the {format} file: {error}"
+msgstr "{format} 파일을 열 수 없습니다: {error}"
+
+msgid "Cannot rename: {error}"
+msgstr "이름을 바꿀 수 없습니다: {error}"
+
+msgid "Could not save: {error}"
+msgstr "저장하지 못했습니다: {error}"
+
+msgid "Small pictures saved to open folders faster: {size}"
+msgstr "폴더를 빨리 열기 위해 저장한 작은 그림: {size}"
+
+msgid "{format} is not supported on this system yet."
+msgstr "이 시스템에서는 아직 {format}을(를) 지원하지 않습니다."
+
+msgid "This computer has no {format} codec. The file and Viewer+ are fine."
+msgstr "이 컴퓨터에 {format} 코덱이 없습니다. 파일과 뷰어+는 정상입니다."
+
+msgid "To view {format} photos on Windows, install 'HEVC Video Extensions' and 'HEIF Image Extensions' from the Microsoft Store, then open the file again."
+msgstr "Windows에서 {format} 사진을 보려면 Microsoft Store의 'HEVC 비디오 확장'과 'HEIF 이미지 확장'이 필요합니다. 설치한 뒤 다시 열어 주세요."
+
+msgid "This is the last image"
+msgstr "마지막 사진입니다"
+
+msgid "This is the first image"
+msgstr "첫 사진입니다"
+
+msgid "On"
+msgstr "켜짐"
+
+msgid "Off"
+msgstr "꺼짐"
+
+msgid "Dark"
+msgstr "다크"
+
+msgid "Light"
+msgstr "라이트"
+
+msgid "Follow OS"
+msgstr "OS 따르기"
+
+msgid "Closed"
+msgstr "닫기"
+
+msgid "Show"
+msgstr "보이기"
+
+msgid "Hide"
+msgstr "숨기기"
+
+msgid "Checkerboard"
+msgstr "체커보드"
+
+msgid "Black"
+msgstr "검정"
+
+msgid "Grey"
+msgstr "회색"
+
+msgid "White"
+msgstr "흰색"
+
+msgid "Fit to window"
+msgstr "창에 맞춤"
+
+msgid "Back to first"
+msgstr "처음으로"
+
+msgid "Stop"
+msgstr "멈추기"
+
+msgid "Monitor profile"
+msgstr "모니터 프로파일"
+
+msgid "sRGB only"
+msgstr "sRGB로만"
+
+msgid "Treat as sRGB"
+msgstr "sRGB로 간주"
+
+msgid "Treat as Display P3"
+msgstr "Display P3로 간주"
+
+msgid "Do not convert"
+msgstr "변환 안 함"
+
+msgid "General"
+msgstr "일반"
+
+msgid "View"
+msgstr "보기"
+
+msgid "Colour"
+msgstr "색"
+
+msgid "Shortcuts"
+msgstr "단축키"
+
+msgid "Privacy"
+msgstr "개인정보"
+
+msgid "About"
+msgstr "정보"
+
+msgid "Ctrl+O · Drag and drop"
+msgstr "Ctrl+O · 끌어다 놓기"
+
+msgid "Previous / next image"
+msgstr "이전 / 다음 사진"
+
+msgid "First / last image"
+msgstr "첫 / 마지막 사진"
+
+msgid "Fit / 100% / zoom in·out"
+msgstr "창에 맞춤 / 100% / 확대·축소"
+
+msgid "Rotate · flip (view only)"
+msgstr "회전 · 뒤집기 (보기만)"
+
+msgid "Animations: play·pause · step frames"
+msgstr "움직이는 이미지: 재생·일시정지 · 프레임 이동"
+
+msgid "Info panel · thumbnail strip · toolbar"
+msgstr "정보 패널 · 썸네일 줄 · 도구 막대"
+
+msgid "Change background · keep zoom"
+msgstr "배경 바꾸기 · 배율 유지"
+
+msgid "Full screen"
+msgstr "전체 화면"
+
+msgid "Name"
+msgstr "이름"
+
+msgid "Date modified"
+msgstr "수정한 날짜"
+
+msgid "Date taken"
+msgstr "찍은 시각"
+
+msgid "Size"
+msgstr "크기"
+
+msgid "Type"
+msgstr "종류"
+
+msgid "Background: checkerboard"
+msgstr "배경: 체커보드"
+
+msgid "Background: black"
+msgstr "배경: 검정"
+
+msgid "Background: grey"
+msgstr "배경: 회색"
+
+msgid "Background: white"
+msgstr "배경: 흰색"
+
+msgid "Folder"
+msgstr "폴더"
+
+msgid "Format"
+msgstr "형식"
+
+msgid "Dimensions"
+msgstr "크기"
+
+msgid "File size"
+msgstr "용량"
+
+msgid "Camera"
+msgstr "카메라"
+
+msgid "Lens"
+msgstr "렌즈"
+
+msgid "Focal length"
+msgstr "초점 거리"
+
+msgid "Aperture"
+msgstr "조리개"
+
+msgid "Shutter"
+msgstr "셔터"
+
+msgid "ISO"
+msgstr "감도"
+
+msgid "Software"
+msgstr "소프트웨어"
+
+msgid "Remove the location?"
+msgstr "위치 정보를 지울까요?"
+
+msgid "Removes only the GPS location from this file and saves it in place. The photo is not compressed again, so the quality stays the same. This cannot be undone."
+msgstr "이 파일에서 GPS 위치만 지우고 같은 파일에 저장합니다. 사진은 다시 압축하지 않으므로 화질은 그대로입니다. 되돌릴 수 없습니다."
+
+msgid "Remove all metadata?"
+msgstr "모든 메타데이터를 지울까요?"
+
+msgid "Removes the camera, shot details, location, software and other metadata and saves the file in place. The colour profile and orientation stay. The quality stays the same. This cannot be undone."
+msgstr "카메라, 촬영 정보, 위치, 프로그램 정보 등을 모두 지우고 같은 파일에 저장합니다. 색 프로파일과 사진 방향은 남깁니다. 화질은 그대로이며, 되돌릴 수 없습니다."
+
+msgid "Remove all"
+msgstr "모두 지우기"
+
+msgid "Display P3 (no profile, setting)"
+msgstr "Display P3 (프로파일 없음, 설정)"
+
+msgid "no profile (not converted)"
+msgstr "프로파일 없음 (변환 안 함)"
+
+msgid "colour management off"
+msgstr "색 관리 꺼짐"
+
+msgid "colour profile ignored: "
+msgstr "색 프로파일 무시: "
+
+msgid "cannot build the conversion"
+msgstr "변환을 만들 수 없음"
+
+msgid "unreadable ICC"
+msgstr "읽을 수 없는 ICC"
+
+msgid "sRGB (no profile)"
+msgstr "sRGB (프로파일 없음)"
+
+msgid "embedded preview"
+msgstr "내장 미리보기"
+
+msgid "developed"
+msgstr "현상"
+
+msgid " drawing)"
+msgstr " 그림)"
+
+msgid "35mm equiv."
+msgstr "35mm 환산"
+
+msgid "monitor: "
+msgstr "모니터: "
+
+msgid "→ monitor"
+msgstr "→ 모니터"
+
+msgid "Only JPEG files are supported for now"
+msgstr "지금은 JPEG 파일만 지원합니다"
+
+msgid "Cannot read the file: "
+msgstr "파일을 읽을 수 없습니다: "
+
+msgid "Cannot decode the image: "
+msgstr "이미지를 디코딩할 수 없습니다: "
+
+msgid "Cannot open the RAW file: "
+msgstr "RAW 파일을 열 수 없습니다: "
+
+msgid "Unsupported format"
+msgstr "지원하지 않는 형식"

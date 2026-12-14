@@ -91,7 +91,7 @@ fn from_exif(exif: &Exif) -> Metadata {
     let focal_length = rational(exif, Tag::FocalLength).map(|f| {
         let mm = trim_float(f, 1);
         match exif.get_field(Tag::FocalLengthIn35mmFilm, In::PRIMARY).and_then(|f| f.value.get_uint(0)) {
-            Some(eq) if eq > 0 && format!("{eq}") != mm => format!("{mm} mm (35mm 환산 {eq} mm)"),
+            Some(eq) if eq > 0 && format!("{eq}") != mm => format!("{mm} mm (35mm equiv. {eq} mm)"),
             _ => format!("{mm} mm"),
         }
     });
