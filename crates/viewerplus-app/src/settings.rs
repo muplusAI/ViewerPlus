@@ -44,10 +44,10 @@ impl Background {
 
     pub fn label(self) -> &'static str {
         match self {
-            Background::Checker => "배경: 체커보드",
-            Background::Black => "배경: 검정",
-            Background::Gray => "배경: 회색",
-            Background::White => "배경: 흰색",
+            Background::Checker => "Background: checkerboard",
+            Background::Black => "Background: black",
+            Background::Gray => "Background: grey",
+            Background::White => "Background: white",
         }
     }
 }
@@ -76,6 +76,60 @@ pub struct Settings {
     pub panel_open: bool,
     pub sort: SortKeySetting,
     pub sort_descending: bool,
+    pub theme: ThemeSetting,
+    pub language: LanguageSetting,
+    /// Thumbnail strip under the image.
+    pub strip_visible: bool,
+    /// Zoom for a newly opened image: fit (default) or 100 %.
+    pub open_actual_size: bool,
+    /// Colour management on (FR-COLOR-05 lets it be turned off).
+    pub color_managed: bool,
+    /// Convert to the monitor profile (otherwise to sRGB).
+    pub use_monitor_profile: bool,
+    pub untagged: UntaggedSetting,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeSetting {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum LanguageSetting {
+    /// Follow the system language (Korean if it is Korean, else English).
+    #[default]
+    System,
+    Korean,
+    English,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum UntaggedSetting {
+    #[default]
+    Srgb,
+    DisplayP3,
+    AsIs,
+}
+
+impl Settings {
+    /// Colour options for the core library.
+    pub fn color(&self) -> viewerplus_core::color::ColorSettings {
+        use viewerplus_core::color::{ColorSettings, Untagged};
+        ColorSettings {
+            enabled: self.color_managed,
+            untagged: match self.untagged {
+                UntaggedSetting::Srgb => Untagged::Srgb,
+                UntaggedSetting::DisplayP3 => Untagged::DisplayP3,
+                UntaggedSetting::AsIs => Untagged::AsIs,
+            },
+        }
+    }
 }
 
 /// Folder sort order as stored in settings.json.
@@ -131,6 +185,13 @@ impl Default for Settings {
             panel_open: false,
             sort: SortKeySetting::Name,
             sort_descending: false,
+            theme: ThemeSetting::Dark,
+            language: LanguageSetting::System,
+            strip_visible: true,
+            open_actual_size: false,
+            color_managed: true,
+            use_monitor_profile: true,
+            untagged: UntaggedSetting::Srgb,
         }
     }
 }

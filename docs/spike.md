@@ -63,6 +63,12 @@ cargo run --release -p viewerplus-core --example make_test_image -- 10000 10000 
 - 2026-12-11 (M2 묶음 2): AVIF(rav1d, 8·10비트·투명), JPEG XL(jxl-oxide), SVG·SVGZ(resvg, 긴 변 2048px 이상으로 렌더링), HEIC(Windows WIC + 색 프로파일, macOS ImageIO; Linux는 다음 버전). Windows에서 HEVC 코덱이 없으면 안내와 Microsoft Store 버튼. 움직이는 GIF·APNG·WebP 재생(앞 3프레임 미리 디코딩, 256MB 안이면 모든 프레임 보관, 넘으면 흘려 읽기), Space 일시정지, `,` `.` 프레임 이동. 시험 이미지 13개와 정답 PNG 비교 검사(`crates/viewerplus-core/tests`). 최소 Rust 1.98(avif-decode 요구). 실행 파일 25.5MB → 32.5MB(Linux).
 - 2026-12-11 (묶음 3): 아래 썸네일 줄(1만 장 폴더에서 확인, 디스크 캐시 512MB), 정보 패널(I 키: 파일·촬영 정보, GPS 경고와 "지도에서 보기"), JPEG 위치 정보/모든 메타데이터 지우기(재압축 없음, 임시 파일 후 교체), 정렬 5종(설정에 저장).
 
+## 묶음 4 (2026-12-14)
+- 설정 화면(Ctrl+,): 일반·보기·색 관리·단축키·개인정보·정보, 검색, 바로 적용. 테마 다크/라이트/OS.
+- 화면 글은 영어가 원문, 한국어는 `lang/ko/LC_MESSAGES/viewerplus-app.po`. 언어 기본값은 시스템 따르기.
+- 색: PNG `cICP`·`sRGB` 청크, AVIF `colr`(nclx·ICC) 해석. HDR(PQ/HLG)은 아직 SDR 취급.
+- 시작 화면, 화면 읽기 프로그램용 이름(정렬·썸네일·설정 항목).
+
 ## 알려진 문제
 - AVIF 안의 ICC·회전 정보(irot/imir)는 아직 읽지 않습니다(sRGB로 간주). 움직이는 AVIF는 첫 장만 보입니다.
 - SVG는 고정 해상도로 한 번 그립니다. 크게 확대하면 흐려질 수 있습니다(확대 시 다시 그리기는 다음 단계).

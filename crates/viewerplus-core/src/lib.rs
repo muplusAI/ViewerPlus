@@ -8,6 +8,7 @@
 //! spike (Slint is Plan A, Qt 6 is Plan B).
 
 pub mod anim;
+pub mod cicp;
 pub mod color;
 pub mod decode;
 pub mod folder;

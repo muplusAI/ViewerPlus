@@ -27,7 +27,7 @@ pub fn can_strip(path: &Path) -> bool {
 /// Removes metadata from the JPEG at `path`, replacing the file safely.
 pub fn strip_metadata(path: &Path, mode: StripMode) -> Result<(), String> {
     if !can_strip(path) {
-        return Err("지금은 JPEG 파일만 정리할 수 있습니다 / Only JPEG files are supported for now".into());
+        return Err("Only JPEG files are supported for now".into());
     }
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     let out = strip_jpeg(&data, mode)?;

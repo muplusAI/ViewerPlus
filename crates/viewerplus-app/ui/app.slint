@@ -2,7 +2,8 @@
 // Copyright (C) 2026 ViewerPlus contributors
 
 // Spike UI for 뷰어+ / Viewer+.
-import { LineEdit, Button, Spinner } from "std-widgets.slint";
+import { LineEdit, Button, Palette, Spinner } from "std-widgets.slint";
+export { Palette }
 
 // Colours follow the confirmed mockup (시안/확정시안.html, dark theme).
 
@@ -19,16 +20,20 @@ export global Icons {
 }
 
 export global Theme {
-    out property <color> bg: #131417;
-    out property <color> canvas: #0f1012;
-    out property <color> bar: #202126;
-    out property <color> fg: #e7e8ec;
-    out property <color> muted: #8d919c;
-    out property <color> line: #2c2e34;
-    out property <color> accent: #f0a43a;
-    out property <color> accent-fg: #2a1a00;
-    out property <color> hover: #2a2c32;
-    out property <color> warn: #ff8a5c;
+    // Set from Rust: dark (default), light, or the OS choice (FR-OS-02).
+    in-out property <bool> dark: true;
+    out property <color> bg: dark ? #131417 : #eceef1;
+    out property <color> canvas: dark ? #0f1012 : #dfe2e6;
+    out property <color> bar: dark ? #202126 : #ffffff;
+    out property <color> panel: dark ? #1c1d21 : #f7f8fa;
+    out property <color> fg: dark ? #e7e8ec : #1d2026;
+    out property <color> muted: dark ? #8d919c : #636a78;
+    out property <color> line: dark ? #2c2e34 : #d6d9df;
+    out property <color> accent: dark ? #f0a43a : #c97a06;
+    out property <color> accent-fg: dark ? #2a1a00 : #ffffff;
+    out property <color> hover: dark ? #2a2c32 : #e8eaee;
+    out property <color> warn: dark ? #ff8a5c : #c8471a;
+    out property <color> gps-bg: dark ? #3a2a14 : #fff1dc;
     out property <color> close-hover: #c42b1c;
 }
 
@@ -42,6 +47,17 @@ export struct InfoRow {
 export struct InfoSection {
     title: string,
     rows: [InfoRow],
+}
+
+// One row of the settings page. `options` are segmented choices; `action`
+// is a button label instead; neither means the row only shows `desc`.
+export struct SettingItem {
+    id: string,
+    title: string,
+    desc: string,
+    options: [string],
+    selected: int,
+    action: string,
 }
 
 export struct ThumbItem {
@@ -60,10 +76,12 @@ component BarButton inherits Rectangle {
     in property <bool> danger;
     in property <length> button-width: 34px;
     callback clicked;
-    width: button-width;
+    // Text buttons grow to fit their (translated) label.
+    width: root.icon == "" ? max(button-width, measure.preferred-width + 18px) : button-width;
     height: 28px;
     border-radius: 5px;
     background: ta.has-hover ? (danger ? Theme.close-hover : Theme.hover) : transparent;
+    measure := Text { text: root.text; font-size: 13px; visible: false; }
     accessible-role: button;
     accessible-label: tooltip != "" ? tooltip : text;
     accessible-action-default => { root.clicked(); }
@@ -143,7 +161,7 @@ component ResizeEdge inherits TouchArea {
 }
 
 export component AppWindow inherits Window {
-    title: file-name == "" ? "뷰어+" : file-name + " - 뷰어+";
+    title: file-name == "" ? @tr("Viewer+") : file-name + " - " + @tr("Viewer+");
     no-frame: true;
     icon: @image-url("../../../assets/icon/viewerplus-256.png");
     background: Theme.bg;
@@ -258,12 +276,37 @@ export component AppWindow inherits Window {
     callback sort-chosen(int, bool);
     callback strip-scrolled(float);
     callback strip-resized(length);
+    callback toggle-strip();
     callback toggle-animation();
     callback step-frame(int);
     public function focus-viewer() { keys.focus(); }
+    public function apply-theme(dark: bool) {
+        Theme.dark = dark;
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Settings page (UI 10.3): categories on the left, cards on the right.
+    in-out property <bool> settings-open;
+    in property <[string]> settings-categories;
+    in property <int> settings-category;
+    in property <[SettingItem]> settings-items;
+    callback open-settings();
+    callback close-settings();
+    callback settings-category-chosen(int);
+    callback settings-search(string);
+    callback setting-chosen(string, int);
+    callback setting-action(string);
 
     keys := FocusScope {
         key-pressed(event) => {
+            if root.settings-open {
+                if event.text == Key.Escape { root.close-settings(); }
+                return accept;
+            }
+            if event.modifiers.control && event.text == "," {
+                root.open-settings();
+                return accept;
+            }
             if root.confirm-open {
                 if event.text == Key.Escape { root.confirm-open = false; }
                 return accept;
@@ -356,8 +399,12 @@ export component AppWindow inherits Window {
                 root.toggle-fullscreen();
                 return accept;
             }
-            if event.text == Key.Tab {
+            if event.text == Key.Tab || (!root.rename-open && (event.text == "t" || event.text == "T")) {
                 root.toolbar-visible = !root.toolbar-visible;
+                return accept;
+            }
+            if !root.rename-open && (event.text == "f" || event.text == "F") {
+                root.toggle-strip();
                 return accept;
             }
             if event.text == Key.Escape && root.rename-open {
@@ -400,9 +447,9 @@ export component AppWindow inherits Window {
                         alignment: start;
                         if root.mac-style: HorizontalLayout {
                             spacing: 2px;
-                            BarButton { icon: Icons.close; tooltip: "닫기 / Close"; danger: true; button-width: 30px; y: 6px; clicked => { root.close-window(); } }
-                            BarButton { icon: Icons.minimize; tooltip: "최소화 / Minimize"; button-width: 30px; y: 6px; clicked => { root.minimize-window(); } }
-                            BarButton { icon: root.is-maximized ? Icons.restore : Icons.maximize; tooltip: "최대화 / Maximize"; button-width: 30px; y: 6px; clicked => { root.toggle-maximize(); } }
+                            BarButton { icon: Icons.close; tooltip: @tr("Close"); danger: true; button-width: 30px; y: 6px; clicked => { root.close-window(); } }
+                            BarButton { icon: Icons.minimize; tooltip: @tr("Minimize"); button-width: 30px; y: 6px; clicked => { root.minimize-window(); } }
+                            BarButton { icon: root.is-maximized ? Icons.restore : Icons.maximize; tooltip: @tr("Maximize"); button-width: 30px; y: 6px; clicked => { root.toggle-maximize(); } }
                         }
                         // Brand
                         HorizontalLayout {
@@ -425,16 +472,16 @@ export component AppWindow inherits Window {
                                 }
                             }
                             Text {
-                                text: "뷰어+";
+                                text: @tr("Viewer+");
                                 color: Theme.fg;
                                 font-weight: 700;
                                 vertical-alignment: center;
                             }
                         }
-                        BarButton { text: "열기"; tooltip: "열기 (Ctrl+O) / Open"; button-width: 44px; y: 6px; clicked => { root.open-file(); } }
+                        BarButton { text: @tr("Open"); tooltip: @tr("Open (Ctrl+O)"); button-width: 44px; y: 6px; clicked => { root.open-file(); } }
                         BarButton {
                             text: root.sort-label;
-                            tooltip: "정렬 / Sort";
+                            tooltip: @tr("Sort");
                             button-width: 112px;
                             y: 6px;
                             clicked => { sort-popup.show(); }
@@ -460,7 +507,13 @@ export component AppWindow inherits Window {
                                             color: Theme.fg;
                                             vertical-alignment: center;
                                         }
-                                        key-touch := TouchArea { clicked => { root.sort-chosen(i, root.sort-descending); } }
+                                        key-touch := TouchArea {
+                                            accessible-role: button;
+                                            accessible-label: key;
+                                            accessible-checked: i == root.sort-index;
+                                            accessible-action-default => { root.sort-chosen(i, root.sort-descending); }
+                                            clicked => { root.sort-chosen(i, root.sort-descending); }
+                                        }
                                     }
                                     Rectangle { height: 1px; background: Theme.line; }
                                     Rectangle {
@@ -469,11 +522,16 @@ export component AppWindow inherits Window {
                                         background: dir-touch.has-hover ? Theme.hover : transparent;
                                         Text {
                                             x: 10px;
-                                            text: root.sort-descending ? "↓ 내림차순 (바꾸기)" : "↑ 오름차순 (바꾸기)";
+                                            text: root.sort-descending ? @tr("↓ Descending (switch)") : @tr("↑ Ascending (switch)");
                                             color: Theme.fg;
                                             vertical-alignment: center;
                                         }
-                                        dir-touch := TouchArea { clicked => { root.sort-chosen(root.sort-index, !root.sort-descending); } }
+                                        dir-touch := TouchArea {
+                                            accessible-role: button;
+                                            accessible-label: root.sort-descending ? @tr("↓ Descending (switch)") : @tr("↑ Ascending (switch)");
+                                            accessible-action-default => { root.sort-chosen(root.sort-index, !root.sort-descending); }
+                                            clicked => { root.sort-chosen(root.sort-index, !root.sort-descending); }
+                                        }
                                     }
                                 }
                             }
@@ -482,7 +540,7 @@ export component AppWindow inherits Window {
 
                     // File name in the middle
                     Text {
-                        text: root.file-name == "" ? "뷰어+" : root.file-name;
+                        text: root.file-name == "" ? @tr("Viewer+") : root.file-name;
                         color: Theme.fg;
                         font-weight: 600;
                         vertical-alignment: center;
@@ -494,12 +552,13 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 2px;
                         alignment: end;
-                        BarButton { text: "정보"; tooltip: "정보 패널 (I) / Info"; button-width: 44px; y: 6px; clicked => { root.toggle-panel(); } }
-                        BarButton { icon: Icons.rotate-left; tooltip: "왼쪽으로 회전 (L) / Rotate left"; y: 6px; clicked => { root.transform-image(0); } }
-                        BarButton { icon: Icons.rotate-right; tooltip: "오른쪽으로 회전 (R) / Rotate right"; y: 6px; clicked => { root.transform-image(1); } }
+                        BarButton { text: @tr("Settings"); tooltip: @tr("Settings (Ctrl+,)"); button-width: 44px; y: 6px; clicked => { root.open-settings(); } }
+                        BarButton { text: @tr("Info"); tooltip: @tr("Info (I)"); button-width: 44px; y: 6px; clicked => { root.toggle-panel(); } }
+                        BarButton { icon: Icons.rotate-left; tooltip: @tr("Rotate left (L)"); y: 6px; clicked => { root.transform-image(0); } }
+                        BarButton { icon: Icons.rotate-right; tooltip: @tr("Rotate right (R)"); y: 6px; clicked => { root.transform-image(1); } }
                         Rectangle { width: 6px; }
-                        BarButton { text: "맞춤"; tooltip: "화면 맞춤 (Ctrl+0) / Fit"; button-width: 44px; y: 6px; clicked => { root.zoom-fit(); } }
-                        BarButton { text: "1:1"; tooltip: "실제 크기 (Ctrl+1) / 100%"; button-width: 40px; y: 6px; clicked => { root.zoom-actual(); } }
+                        BarButton { text: @tr("Fit"); tooltip: @tr("Fit (Ctrl+0)"); button-width: 44px; y: 6px; clicked => { root.zoom-fit(); } }
+                        BarButton { text: "1:1"; tooltip: @tr("Actual size (Ctrl+1)"); button-width: 40px; y: 6px; clicked => { root.zoom-actual(); } }
                         Rectangle {
                             width: 64px;
                             height: 24px;
@@ -518,9 +577,9 @@ export component AppWindow inherits Window {
                         Rectangle { width: 10px; }
                         if !root.mac-style: HorizontalLayout {
                             spacing: 0px;
-                            BarButton { icon: Icons.minimize; tooltip: "최소화 / Minimize"; button-width: 44px; y: 6px; clicked => { root.minimize-window(); } }
-                            BarButton { icon: root.is-maximized ? Icons.restore : Icons.maximize; tooltip: root.is-maximized ? "이전 크기로 / Restore" : "최대화 / Maximize"; button-width: 44px; y: 6px; clicked => { root.toggle-maximize(); } }
-                            BarButton { icon: Icons.close; tooltip: "닫기 / Close"; danger: true; button-width: 44px; y: 6px; clicked => { root.close-window(); } }
+                            BarButton { icon: Icons.minimize; tooltip: @tr("Minimize"); button-width: 44px; y: 6px; clicked => { root.minimize-window(); } }
+                            BarButton { icon: root.is-maximized ? Icons.restore : Icons.maximize; tooltip: root.is-maximized ? @tr("Restore") : @tr("Maximize"); button-width: 44px; y: 6px; clicked => { root.toggle-maximize(); } }
+                            BarButton { icon: Icons.close; tooltip: @tr("Close"); danger: true; button-width: 44px; y: 6px; clicked => { root.close-window(); } }
                         }
                     }
                 }
@@ -592,7 +651,7 @@ export component AppWindow inherits Window {
                     x: 16px;
                     y: (canvas.height - self.height) / 2;
                     icon: Icons.previous;
-                    label: "이전 이미지 / Previous image";
+                    label: @tr("Previous image");
                     shown: root.can-page && (self.hovered || (drag.has-hover && !drag.pressed && drag.mouse-x < canvas.edge-zone));
                     clicked => { root.previous-image(); }
                 }
@@ -600,25 +659,68 @@ export component AppWindow inherits Window {
                     x: canvas.width - self.width - 16px;
                     y: (canvas.height - self.height) / 2;
                     icon: Icons.next;
-                    label: "다음 이미지 / Next image";
+                    label: @tr("Next image");
                     shown: root.can-page && (self.hovered || (drag.has-hover && !drag.pressed && drag.mouse-x > canvas.width - canvas.edge-zone));
                     clicked => { root.next-image(); }
                 }
 
-                // Start screen / loading
-                if !root.has-image && root.error-text == "": VerticalLayout {
-                    alignment: center;
-                    spacing: 10px;
-                    Text {
-                        text: root.loading ? "여는 중… / Opening…" : "이미지를 끌어다 놓거나 열기 (Ctrl+O)";
-                        color: root.background-mode == 3 ? #1d2026 : Theme.fg;
-                        font-size: 15px;
-                        horizontal-alignment: center;
-                    }
-                    if !root.loading: Text {
-                        text: "Drop an image here or press Ctrl+O";
-                        color: Theme.muted;
-                        horizontal-alignment: center;
+                // Start screen / loading (UI 10.2): what to do, what opens, and
+                // that the app stays offline.
+                if root.loading && !root.has-image && root.error-text == "": Text {
+                    text: @tr("Opening…");
+                    color: root.background-mode == 3 ? #1d2026 : Theme.fg;
+                    font-size: 15px;
+                }
+                if !root.loading && !root.has-image && root.error-text == "": Rectangle {
+                    width: min(520px, canvas.width - 40px);
+                    height: start-layout.preferred-height;
+                    border-radius: 14px;
+                    background: Theme.bar;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    start-layout := VerticalLayout {
+                        padding: 28px;
+                        spacing: 12px;
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 56px;
+                                height: 56px;
+                                border-radius: 14px;
+                                background: Theme.accent;
+                                Text { text: "V+"; color: Theme.accent-fg; font-size: 24px; font-weight: 800; }
+                            }
+                        }
+                        Text {
+                            text: @tr("Drop an image here or open one (Ctrl+O)");
+                            color: Theme.fg;
+                            font-size: 16px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Open an image…");
+                                primary: true;
+                                clicked => { root.open-file(); }
+                            }
+                        }
+                        Text {
+                            text: "JPEG · PNG · GIF · WebP · AVIF · JPEG XL · HEIC · TIFF · BMP · SVG · RAW (DNG, CR3, NEF, ARW …)";
+                            color: Theme.muted;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Free and open source · never goes online by itself");
+                            color: Theme.muted;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                        }
                     }
                 }
 
@@ -643,7 +745,7 @@ export component AppWindow inherits Window {
                                 Text { text: "!"; color: #1a0d00; font-weight: 800; font-size: 15px; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             Text {
-                                text: "이 파일을 열 수 없습니다 / Cannot open this file";
+                                text: @tr("Cannot open this file");
                                 color: Theme.fg;
                                 font-size: 15px;
                                 font-weight: 700;
@@ -656,8 +758,8 @@ export component AppWindow inherits Window {
                             alignment: end;
                             spacing: 8px;
                             if root.error-action != "": Button { text: root.error-action; clicked => { root.error-action-clicked(); } }
-                            Button { text: "다른 파일 열기"; clicked => { root.open-file(); } }
-                            if root.can-page: Button { text: "다음 파일 →"; primary: true; clicked => { root.next-image(); } }
+                            Button { text: @tr("Open another file"); clicked => { root.open-file(); } }
+                            if root.can-page: Button { text: @tr("Next file →"); primary: true; clicked => { root.next-image(); } }
                         }
                     }
                 }
@@ -683,7 +785,7 @@ export component AppWindow inherits Window {
                             y: 8px;
                         }
                         Text {
-                            text: "여는 중… " + root.opening-name;
+                            text: @tr("Opening… {}", root.opening-name);
                             color: white;
                             vertical-alignment: center;
                             overflow: elide;
@@ -703,8 +805,8 @@ export component AppWindow inherits Window {
                         padding-left: 12px;
                         padding-right: 6px;
                         spacing: 10px;
-                        Text { text: "이 파일은 여는 데 오래 걸리고 있습니다"; color: Theme.fg; vertical-alignment: center; }
-                        Button { text: "건너뛰기 →"; clicked => { root.next-image(); } }
+                        Text { text: @tr("This file is taking a long time to open"); color: Theme.fg; vertical-alignment: center; }
+                        Button { text: @tr("Skip →"); clicked => { root.next-image(); } }
                     }
                 }
 
@@ -763,22 +865,22 @@ export component AppWindow inherits Window {
                         padding: 16px;
                         spacing: 14px;
                         alignment: start;
-                        Text { text: "정보"; color: Theme.fg; font-size: 15px; font-weight: 700; }
+                        Text { text: @tr("Info"); color: Theme.fg; font-size: 15px; font-weight: 700; }
                         if root.has-gps: Rectangle {
                             border-radius: 6px;
-                            background: #3a2a14;
+                            background: Theme.gps-bg;
                             border-width: 1px;
                             border-color: Theme.accent;
                             height: gps-col.preferred-height;
                             gps-col := VerticalLayout {
                                 padding: 10px;
                                 spacing: 6px;
-                                Text { text: "📍 이 사진에는 위치 정보가 있습니다"; color: Theme.accent; font-weight: 700; wrap: word-wrap; }
+                                Text { text: @tr("📍 This photo contains its location"); color: Theme.accent; font-weight: 700; wrap: word-wrap; }
                                 Text { text: root.gps-text; color: Theme.fg; font-family: "Consolas"; wrap: word-wrap; }
                                 HorizontalLayout {
                                     spacing: 6px;
-                                    Button { text: "지도에서 보기"; clicked => { root.open-map(); } }
-                                    if root.can-strip: Button { text: "위치 지우기"; clicked => { root.strip-requested(0); } }
+                                    Button { text: @tr("View on map"); clicked => { root.open-map(); } }
+                                    if root.can-strip: Button { text: @tr("Remove location"); clicked => { root.strip-requested(0); } }
                                 }
                             }
                         }
@@ -791,7 +893,7 @@ export component AppWindow inherits Window {
                                 Text { text: row.value; color: Theme.fg; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
                             }
                         }
-                        if root.can-strip: Button { text: "모든 메타데이터 지우기…"; clicked => { root.strip-requested(1); } }
+                        if root.can-strip: Button { text: @tr("Remove all metadata…"); clicked => { root.strip-requested(1); } }
                     }
                 }
             }
@@ -845,6 +947,9 @@ export component AppWindow inherits Window {
                         }
                     }
                     cell-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: item.name;
+                        accessible-action-default => { root.thumb-clicked(item.index); }
                         clicked => { root.thumb-clicked(item.index); }
                         changed has-hover => {
                             if self.has-hover {
@@ -912,8 +1017,144 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         alignment: end;
                         spacing: 8px;
-                        Button { text: "취소"; clicked => { root.confirm-open = false; root.focus-viewer(); } }
+                        Button { text: @tr("Cancel"); clicked => { root.confirm-open = false; root.focus-viewer(); } }
                         Button { text: root.confirm-button; primary: true; clicked => { root.confirm-accepted(); } }
+                    }
+                }
+            }
+        }
+
+        // ---- Settings page ----
+        if root.settings-open: Rectangle {
+            y: 40px;
+            height: root.height - 40px;
+            background: Theme.bg;
+            TouchArea { }
+            VerticalLayout {
+                // Header: back, title, search.
+                Rectangle {
+                    height: 52px;
+                    background: Theme.bar;
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 14px;
+                        alignment: start;
+                        Button { text: @tr("← Back"); clicked => { root.close-settings(); } }
+                        Text { text: @tr("Settings"); color: Theme.fg; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+                        search := LineEdit {
+                            width: 320px;
+                            placeholder-text: @tr("⌕ Search settings (e.g. background, shortcuts, colour)");
+                            edited(text) => { root.settings-search(text); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    // Categories
+                    Rectangle {
+                        width: 200px;
+                        background: Theme.panel;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 2px;
+                            alignment: start;
+                            for cat[i] in root.settings-categories: Rectangle {
+                                height: 34px;
+                                border-radius: 6px;
+                                background: i == root.settings-category ? Theme.hover : cat-touch.has-hover ? Theme.hover : transparent;
+                                Rectangle {
+                                    x: 0;
+                                    width: 3px;
+                                    height: 18px;
+                                    border-radius: 2px;
+                                    background: i == root.settings-category ? Theme.accent : transparent;
+                                }
+                                Text {
+                                    x: 14px;
+                                    text: cat;
+                                    color: i == root.settings-category ? Theme.fg : Theme.muted;
+                                    font-weight: i == root.settings-category ? 700 : 400;
+                                    vertical-alignment: center;
+                                }
+                                cat-touch := TouchArea {
+                                    accessible-role: tab;
+                                    accessible-label: cat;
+                                    accessible-item-selected: i == root.settings-category;
+                                    accessible-action-default => { root.settings-category-chosen(i); }
+                                    clicked => { root.settings-category-chosen(i); }
+                                }
+                            }
+                        }
+                    }
+                    // Cards
+                    Flickable {
+                        content-height: cards.preferred-height;
+                        cards := VerticalLayout {
+                            padding: 20px;
+                            spacing: 10px;
+                            alignment: start;
+                            for item in root.settings-items: Rectangle {
+                                border-radius: 10px;
+                                background: Theme.panel;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                height: card-row.preferred-height;
+                                card-row := HorizontalLayout {
+                                    padding: 14px;
+                                    spacing: 16px;
+                                    VerticalLayout {
+                                        spacing: 3px;
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        Text { text: item.title; color: Theme.fg; font-weight: 700; wrap: word-wrap; }
+                                        if item.desc != "": Text { text: item.desc; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                    }
+                                    if item.options.length > 0: Rectangle {
+                                        border-radius: 7px;
+                                        background: Theme.bg;
+                                        border-width: 1px;
+                                        border-color: Theme.line;
+                                        height: 32px;
+                                        width: seg.preferred-width + 4px;
+                                        seg := HorizontalLayout {
+                                            padding: 2px;
+                                            spacing: 2px;
+                                            for opt[k] in item.options: Rectangle {
+                                                border-radius: 5px;
+                                                background: k == item.selected ? Theme.accent : opt-touch.has-hover ? Theme.hover : transparent;
+                                                width: opt-text.preferred-width + 22px;
+                                                opt-text := Text {
+                                                    text: opt;
+                                                    color: k == item.selected ? Theme.accent-fg : Theme.fg;
+                                                    font-size: 12.5px;
+                                                    font-weight: k == item.selected ? 700 : 400;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                opt-touch := TouchArea {
+                                                    accessible-role: radio-button;
+                                                    accessible-label: item.title + ": " + opt;
+                                                    accessible-checked: k == item.selected;
+                                                    accessible-action-default => { root.setting-chosen(item.id, k); }
+                                                    clicked => { root.setting-chosen(item.id, k); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if item.action != "": Button {
+                                        text: item.action;
+                                        clicked => { root.setting-action(item.id); }
+                                    }
+                                }
+                            }
+                            if root.settings-items.length == 0: Text {
+                                text: @tr("No matching settings");
+                                color: Theme.muted;
+                            }
+                        }
                     }
                 }
             }
@@ -934,14 +1175,14 @@ export component AppWindow inherits Window {
                     padding: 18px;
                     spacing: 10px;
                     Text {
-                        text: "이름 바꾸기 / Rename";
+                        text: @tr("Rename");
                         color: Theme.fg;
                         font-size: 14px;
                         font-weight: 700;
                     }
                     name-edit := LineEdit {
                         text <=> root.rename-text;
-                        accessible-label: "새 파일 이름 / New file name";
+                        accessible-label: @tr("New file name");
                         init => { self.focus(); self.select-all(); }
                         accepted(t) => { root.rename-confirmed(t); }
                     }
@@ -955,11 +1196,11 @@ export component AppWindow inherits Window {
                         alignment: end;
                         spacing: 8px;
                         Button {
-                            text: "취소";
+                            text: @tr("Cancel");
                             clicked => { root.rename-open = false; keys.focus(); }
                         }
                         Button {
-                            text: "바꾸기";
+                            text: @tr("Rename");
                             primary: true;
                             clicked => { root.rename-confirmed(root.rename-text); }
                         }

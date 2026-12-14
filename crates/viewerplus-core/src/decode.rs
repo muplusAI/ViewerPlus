@@ -62,23 +62,20 @@ pub enum DecodeError {
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DecodeError::Io(e) => write!(f, "파일을 읽을 수 없습니다 / Cannot read file: {e}"),
+            DecodeError::Io(e) => write!(f, "Cannot read the file: {e}"),
             DecodeError::UnknownFormat => {
-                write!(f, "지원하지 않는 형식입니다 / Unsupported format")
+                write!(f, "Unsupported format")
             }
-            DecodeError::Image(e) => write!(f, "이미지를 해석할 수 없습니다 / Cannot decode image: {e}"),
-            DecodeError::Raw(e) => write!(f, "RAW 파일을 열 수 없습니다 / Cannot open RAW file: {e}"),
-            DecodeError::CodecMissing(format) => write!(
-                f,
-                "이 컴퓨터에 {format} 코덱이 없습니다. 파일이나 뷰어+의 문제가 아닙니다. / \
-                 This computer has no {format} codec. The file and Viewer+ are fine."
-            ),
-            DecodeError::PlatformUnsupported(format) => write!(
-                f,
-                "이 운영체제에서는 아직 {format}을(를) 열 수 없습니다. / {format} is not supported on this system yet."
-            ),
+            DecodeError::Image(e) => write!(f, "Cannot decode the image: {e}"),
+            DecodeError::Raw(e) => write!(f, "Cannot open the RAW file: {e}"),
+            DecodeError::CodecMissing(format) => {
+                write!(f, "This computer has no {format} codec. The file and Viewer+ are fine.")
+            }
+            DecodeError::PlatformUnsupported(format) => {
+                write!(f, "{format} is not supported on this system yet.")
+            }
             DecodeError::Other(format, e) => {
-                write!(f, "{format} 파일을 열 수 없습니다 / Cannot open {format} file: {e}")
+                write!(f, "Cannot open the {format} file: {e}")
             }
         }
     }
@@ -98,8 +95,8 @@ pub fn load_image(path: &Path, display: Option<&DisplayProfile>) -> Result<Loade
         let (decoded, kind) = crate::raw::decode_raw(path).map_err(DecodeError::Raw)?;
         let ext = path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
         let note = match kind {
-            crate::raw::RawSourceKind::EmbeddedPreview => "내장 미리보기",
-            crate::raw::RawSourceKind::Developed => "현상",
+            crate::raw::RawSourceKind::EmbeddedPreview => "embedded preview",
+            crate::raw::RawSourceKind::Developed => "developed",
         };
         let mut rgba = decoded.into_rgba8();
         let color = color::convert(&mut rgba, None, display);
@@ -119,6 +116,7 @@ pub fn load_image(path: &Path, display: Option<&DisplayProfile>) -> Result<Loade
             _ => return Err(DecodeError::UnknownFormat),
         },
     };
+    let is_png = reader.format() == Some(image::ImageFormat::Png);
     let animated = reader.format().is_some_and(crate::anim::might_animate) && crate::anim::is_animated(path);
     let mut limits = Limits::default();
     limits.max_alloc = Some(MAX_ALLOC);
@@ -129,7 +127,10 @@ pub fn load_image(path: &Path, display: Option<&DisplayProfile>) -> Result<Loade
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(DecodeError::Image)?;
     // Both are optional extras: a broken ICC or EXIF block must not stop the image from opening.
-    let icc = decoder.icc_profile().ok().flatten();
+    let mut icc = decoder.icc_profile().ok().flatten();
+    if icc.is_none() && is_png {
+        icc = png_head(path).and_then(|head| crate::cicp::png_color(&head));
+    }
     let orientation = decoder.orientation().ok();
     let mut decoded = DynamicImage::from_decoder(decoder).map_err(DecodeError::Image)?;
     if let Some(o) = orientation {
@@ -156,7 +157,8 @@ fn load_special(
             let mut rgba =
                 crate::formats::decode_avif(&data).map_err(|e| DecodeError::Other("AVIF".into(), e))?;
             check_size(rgba.width(), rgba.height())?;
-            let color = color::convert(&mut rgba, None, display);
+            let icc = crate::cicp::avif_color(&data);
+            let color = color::convert(&mut rgba, icc.as_deref(), display);
             Ok(finish(path, "AVIF".into(), file_size, rgba, color, started))
         }
         Special::Svg => {
@@ -166,7 +168,7 @@ fn load_special(
             let color = color::convert(&mut rgba, None, display);
             Ok(finish(
                 path,
-                format!("SVG ({} × {} 도면)", w.round(), h.round()),
+                format!("SVG ({} × {} drawing)", w.round(), h.round()),
                 file_size,
                 rgba,
                 color,
@@ -186,6 +188,14 @@ fn load_special(
             Ok(finish(path, "HEIC".into(), file_size, rgba, color, started))
         }
     }
+}
+
+/// The start of a PNG file, enough for the chunks before the image data.
+fn png_head(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path).ok()?.take(1 << 20).read_to_end(&mut head).ok()?;
+    Some(head)
 }
 
 fn check_size(w: u32, h: u32) -> Result<(), DecodeError> {
