@@ -627,3 +627,15 @@ msgstr "휴지통 · 폴더에서 보기"
 
 msgid "Copy image · copy path"
 msgstr "이미지 복사 · 경로 복사"
+
+msgid "Open source licences"
+msgstr "오픈소스 라이선스"
+
+msgid "Viewer+ is built on open source libraries. Their licences are listed here."
+msgstr "뷰어+는 여러 오픈소스 라이브러리로 만들었습니다. 그 라이선스를 여기서 볼 수 있습니다."
+
+msgid "View"
+msgstr "보기"
+
+msgid "The licence notice comes with the installed app"
+msgstr "라이선스 목록은 설치한 앱에 들어 있습니다"
