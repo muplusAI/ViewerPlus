@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Installers for Windows, macOS and Linux (plan M6).
+# - Pushing a tag like v0.9.0-beta.1 builds all three and creates a DRAFT
+#   GitHub release with them; the owner checks it and presses Publish.
+# - Run by hand (Actions > Release > Run workflow) or on a pull request that
+#   touches packaging, it only uploads the installers as build artifacts.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  package:
+    name: Package (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+          - name: macOS arm64
+            os: macos-latest
+          # Older Ubuntu so the AppImage runs on older glibc too.
+          - name: Linux x64
+            os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev nasm libfuse2
+      - name: Install NASM (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/setup-nasm@v1
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - name: Build
+        run: cargo build --release --locked -p viewerplus-app
+      - name: Version and licence notice
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c "import json,sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='viewerplus-app'))")
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          cargo about generate --locked about.hbs -o target/release/THIRD-PARTY-LICENSES.html
+          mkdir -p dist
+
+      - name: Windows installer (Inno Setup) and portable zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\target\release" packaging\windows\viewerplus.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $portable = "dist\ViewerPlus-$env:VERSION-windows-x64-portable"
+          New-Item -ItemType Directory -Force $portable | Out-Null
+          Copy-Item target\release\viewerplus.exe, target\release\THIRD-PARTY-LICENSES.html $portable
+          Copy-Item LICENSE "$portable\LICENSE.txt"
+          Compress-Archive -Path "$portable\*" -DestinationPath "$portable.zip"
+          Remove-Item -Recurse $portable
+
+      - name: macOS app and DMG (not signed)
+        if: runner.os == 'macOS'
+        run: |
+          app=dist/Viewer+.app
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp target/release/viewerplus "$app/Contents/MacOS/"
+          cp target/release/THIRD-PARTY-LICENSES.html LICENSE "$app/Contents/Resources/"
+          # Bundle versions must be numbers only (0.9.0, not 0.9.0-beta.1).
+          sed "s/@VERSION@/${VERSION%%-*}/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+          iconset=$(mktemp -d)/viewerplus.iconset
+          mkdir -p "$iconset"
+          for s in 16 32 128 256; do
+            sips -z $s $s assets/icon/viewerplus-256.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
+            d=$((s * 2))
+            sips -z $d $d assets/icon/viewerplus-256.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/viewerplus.icns"
+          # Ad-hoc signature: without any signature, macOS on Apple silicon
+          # calls a downloaded app "damaged". Real signing comes later.
+          codesign --force --deep --sign - "$app"
+          stage=$(mktemp -d)
+          cp -R "$app" "$stage/"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname "Viewer+" -srcfolder "$stage" -ov -format UDZO "dist/ViewerPlus-$VERSION-macos-arm64.dmg"
+          rm -rf "$app"
+
+      - name: Linux AppImage and tarball
+        if: runner.os == 'Linux'
+        run: |
+          appdir=$(mktemp -d)/AppDir
+          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/doc/viewerplus" \
+                   "$appdir/usr/share/icons/hicolor/256x256/apps"
+          cp target/release/viewerplus "$appdir/usr/bin/"
+          cp target/release/THIRD-PARTY-LICENSES.html LICENSE "$appdir/usr/share/doc/viewerplus/"
+          cp packaging/linux/viewerplus.desktop "$appdir/usr/share/applications/"
+          cp packaging/linux/viewerplus.desktop "$appdir/"
+          cp assets/icon/viewerplus-256.png "$appdir/usr/share/icons/hicolor/256x256/apps/viewerplus.png"
+          cp assets/icon/viewerplus-256.png "$appdir/viewerplus.png"
+          ln -s usr/bin/viewerplus "$appdir/AppRun"
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool "$appdir" "dist/ViewerPlus-$VERSION-linux-x86_64.AppImage"
+          tarball=ViewerPlus-$VERSION-linux-x86_64
+          mkdir -p "$tarball"
+          cp target/release/viewerplus target/release/THIRD-PARTY-LICENSES.html LICENSE packaging/linux/viewerplus.desktop "$tarball/"
+          cp assets/icon/viewerplus-256.png "$tarball/viewerplus.png"
+          tar czf "dist/$tarball.tar.gz" "$tarball"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ runner.os }}
+          path: dist/*
+          retention-days: 14
+
+  draft-release:
+    name: Draft GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=${GITHUB_REF#refs/tags/}
+          prerelease=""
+          case "$tag" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$tag" dist/* --draft $prerelease --title "Viewer+ $tag" --notes-file packaging/release-notes.md

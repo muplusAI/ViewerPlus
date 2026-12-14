@@ -444,6 +444,10 @@ fn connect_callbacks(ui: &AppWindow) {
                 toast(&ui, i18n::t("Thumbnail cache cleared"));
             }
             "source" => open_url("https://github.com/muplusAI/ViewerPlus"),
+            "licenses" => match licence_notice() {
+                Some(path) => open_url(&path.display().to_string()),
+                None => toast(&ui, i18n::t("The licence notice comes with the installed app")),
+            },
             _ => {}
         }
         fill_settings(&ui);
@@ -1672,6 +1676,21 @@ fn error_screen(error: &DecodeError) -> (String, &'static str, Option<&'static s
         ),
         _ => (text, "", None),
     }
+}
+
+/// THIRD-PARTY-LICENSES.html as the installers place it: next to the program
+/// (Windows, tarball), in the app bundle's Resources (macOS) or in
+/// usr/share/doc (AppImage).
+fn licence_notice() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    [
+        dir.join("THIRD-PARTY-LICENSES.html"),
+        dir.join("../Resources/THIRD-PARTY-LICENSES.html"),
+        dir.join("../share/doc/viewerplus/THIRD-PARTY-LICENSES.html"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
 }
 
 fn open_url(url: &str) {

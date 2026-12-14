@@ -199,6 +199,13 @@ pub fn all_cards(s: &Settings, page: &PageInfo) -> Vec<Card> {
         t("Free and open source · GPL-3.0-or-later · funded by donations"),
     ));
     cards.push(action(5, "source", t("Source code"), "github.com/muplusAI/ViewerPlus", t("Open")));
+    cards.push(action(
+        5,
+        "licenses",
+        t("Open source licences"),
+        t("Viewer+ is built on open source libraries. Their licences are listed here."),
+        t("View"),
+    ));
     cards
 }
 
@@ -252,6 +259,20 @@ pub fn apply_choice(s: &mut Settings, id: &str, index: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The installers register every extension the app opens.
+    #[test]
+    fn installers_list_all_extensions() {
+        let iss = include_str!("../../../packaging/windows/viewerplus.iss");
+        let all =
+            viewerplus_core::folder::SUPPORTED_EXTENSIONS.iter().chain(viewerplus_core::raw::RAW_EXTENSIONS);
+        for ext in all {
+            assert!(
+                iss.contains(&format!("Classes\\.{ext}\\OpenWithProgids")),
+                "{ext} missing in viewerplus.iss"
+            );
+        }
+    }
 
     fn page() -> PageInfo {
         PageInfo { monitor_profile: None, cache_bytes: 0 }

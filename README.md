@@ -22,6 +22,9 @@
 ### 기술 스택
 Rust(코어) + [Slint](https://slint.dev)(UI). UI 프레임워크는 2주 기술 검증 뒤 확정하며, 기준을 넘지 못하면 Qt 6로 바꿉니다. 자세한 내용은 [docs/spike.md](docs/spike.md)를 보세요.
 
+### 설치
+[Releases](https://github.com/muplusAI/ViewerPlus/releases)에서 Windows 설치 파일(또는 설치 없는 zip), macOS DMG, Linux AppImage를 받으세요. 베타는 코드 서명이 없어 처음 열 때 경고가 나옵니다. 여는 방법은 릴리스 안내에 있습니다.
+
 ### 직접 빌드하기
 1. [Rust](https://rustup.rs) 안정 버전(1.98 이상)을 설치합니다.
 2. Linux에서는 `libfontconfig1-dev`, `libxkbcommon-dev`, `nasm` 패키지가 필요합니다. Windows(x64)에서는 [NASM](https://www.nasm.us)을 설치해 PATH에 넣어 주세요(AV1 디코더용).
@@ -70,6 +73,9 @@ Rust(코어) + [Slint](https://slint.dev)(UI). UI 프레임워크는 2주 기술
 
 ### Tech stack
 Rust core + [Slint](https://slint.dev) UI. The UI toolkit is confirmed after a two-week spike; if Slint misses the criteria, Qt 6 is the fallback. See [docs/spike.md](docs/spike.md).
+
+### Install
+Get the Windows installer (or portable zip), macOS DMG or Linux AppImage from [Releases](https://github.com/muplusAI/ViewerPlus/releases). The beta is not code-signed; the release notes explain how to open it. Maintainers: pushing a tag such as `v0.9.0-beta.1` builds all three in `.github/workflows/release.yml` and creates a draft release.
 
 ### Building
 1. Install stable [Rust](https://rustup.rs) (1.98 or newer).

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=Viewer+
+Name[ko]=뷰어+
+GenericName=Image Viewer
+GenericName[ko]=이미지 뷰어
+Comment=Fast, free image viewer for many formats
+Comment[ko]=여러 형식을 빠르게 여는 무료 이미지 뷰어
+Exec=viewerplus %f
+Icon=viewerplus
+Terminal=false
+Categories=Graphics;Viewer;RasterGraphics;2DGraphics;Photography;
+Keywords=image;photo;picture;viewer;raw;heic;avif;
+MimeType=image/jpeg;image/png;image/apng;image/gif;image/webp;image/bmp;image/tiff;image/x-icon;image/vnd.microsoft.icon;image/x-tga;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-portable-anymap;image/avif;image/jxl;image/svg+xml;image/svg+xml-compressed;image/heic;image/heif;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-canon-crw;image/x-nikon-nef;image/x-nikon-nrw;image/x-sony-arw;image/x-sony-srf;image/x-sony-sr2;image/x-fuji-raf;image/x-olympus-orf;image/x-panasonic-rw2;image/x-panasonic-raw2;image/x-pentax-pef;image/x-samsung-srw;image/x-hasselblad-3fr;image/x-hasselblad-fff;image/x-phaseone-iiq;image/x-epson-erf;image/x-mamiya-mef;image/x-leaf-mos;image/x-minolta-mrw;image/x-kodak-dcr;image/x-kodak-kdc;image/x-sigma-x3f;
+StartupWMClass=viewerplus
