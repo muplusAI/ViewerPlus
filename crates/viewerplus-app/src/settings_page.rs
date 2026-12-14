@@ -180,7 +180,15 @@ pub fn all_cards(s: &Settings, page: &PageInfo) -> Vec<Card> {
         4,
         "network",
         t("Internet access"),
-        t("This app never goes online by itself. It does not check for updates, and 'View on map' opens your browser only when you click it."),
+        t("This app goes online only when you ask: 'Check for updates' in the menu, and 'View on map', which opens your browser."),
+    ));
+    cards.push(choice(
+        4,
+        "auto_update",
+        t("Check for updates at start-up"),
+        t("Asks GitHub once when the app starts. Off by default."),
+        on_off_opts(),
+        on_off(s.check_updates_at_start),
     ));
     cards.push(action(
         4,
@@ -245,6 +253,7 @@ pub fn apply_choice(s: &mut Settings, id: &str, index: usize) -> bool {
         "open_zoom" => s.open_actual_size = index == 1,
         "keep_zoom" => s.keep_zoom = on,
         "wrap" => s.wrap_around = on,
+        "auto_update" => s.check_updates_at_start = on,
         "color" => s.color_managed = on,
         "monitor" => s.use_monitor_profile = on,
         "untagged" => {

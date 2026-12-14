@@ -89,6 +89,9 @@ pub struct Settings {
     pub untagged: UntaggedSetting,
     /// Folder last used for "Copy to" / "Move to".
     pub last_target_folder: Option<std::path::PathBuf>,
+    /// Ask GitHub for a newer version when the app starts (off by default:
+    /// the app does not go online unless asked).
+    pub check_updates_at_start: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -195,6 +198,7 @@ impl Default for Settings {
             use_monitor_profile: true,
             untagged: UntaggedSetting::Srgb,
             last_target_folder: None,
+            check_updates_at_start: false,
         }
     }
 }
