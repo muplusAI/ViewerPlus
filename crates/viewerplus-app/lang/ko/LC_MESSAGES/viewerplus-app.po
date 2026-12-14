@@ -639,3 +639,65 @@ msgstr "보기"
 
 msgid "The licence notice comes with the installed app"
 msgstr "라이선스 목록은 설치한 앱에 들어 있습니다"
+
+# --- Menu, about, updates ---
+
+msgid "Menu"
+msgstr "메뉴"
+
+msgid "Open…"
+msgstr "열기…"
+
+msgid "Hide info panel"
+msgstr "정보 패널 숨기기"
+
+msgid "Show info panel"
+msgstr "정보 패널 보이기"
+
+msgid "Hide thumbnail strip"
+msgstr "썸네일 줄 숨기기"
+
+msgid "Show thumbnail strip"
+msgstr "썸네일 줄 보이기"
+
+msgid "Settings…"
+msgstr "설정…"
+
+msgid "Check for updates…"
+msgstr "업데이트 확인…"
+
+msgid "About Viewer+"
+msgstr "뷰어+ 정보"
+
+msgid "Version {}"
+msgstr "버전 {}"
+
+msgid "A fast image viewer that opens many formats. Free and open source for everyone, funded by donations."
+msgstr "여러 형식을 빠르게 여는 이미지 뷰어입니다. 누구나 무료로 쓰는 오픈소스이며, 후원으로 운영합니다."
+
+msgid "This app goes online only when you ask: 'Check for updates' in the menu, and 'View on map', which opens your browser."
+msgstr "이 앱은 요청할 때만 인터넷에 접속합니다: 메뉴의 '업데이트 확인', 그리고 브라우저를 여는 '지도에서 보기'."
+
+msgid "Check for updates at start-up"
+msgstr "시작할 때 업데이트 확인"
+
+msgid "Asks GitHub once when the app starts. Off by default."
+msgstr "앱을 켤 때 GitHub에 한 번 물어봅니다. 기본은 꺼짐입니다."
+
+msgid "Checking for updates…"
+msgstr "업데이트를 확인하는 중…"
+
+msgid "Viewer+ {version} is available"
+msgstr "뷰어+ {version}이 나왔습니다"
+
+msgid "You have {current}. The download page opens in your browser; install the new version over this one. Your settings stay."
+msgstr "지금 쓰는 버전은 {current}입니다. 브라우저에서 내려받기 페이지가 열립니다. 새 버전을 그대로 덮어 설치하면 설정은 유지됩니다."
+
+msgid "Open download page"
+msgstr "내려받기 페이지 열기"
+
+msgid "Viewer+ is up to date ({version})"
+msgstr "최신 버전입니다 ({version})"
+
+msgid "Could not check for updates: {error}"
+msgstr "업데이트를 확인하지 못했습니다: {error}"

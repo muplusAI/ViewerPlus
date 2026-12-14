@@ -70,6 +70,37 @@ export struct ThumbItem {
     name: string,
 }
 
+component MenuItem inherits Rectangle {
+    in property <string> label;
+    in property <string> keys;
+    in property <bool> arrow;
+    in property <bool> usable: true;
+    callback activated;
+    height: 30px;
+    border-radius: 5px;
+    background: usable && touch.has-hover ? Theme.hover : transparent;
+    Text {
+        x: 10px;
+        text: root.label;
+        color: root.usable ? Theme.fg : Theme.muted;
+        vertical-alignment: center;
+    }
+    Text {
+        x: parent.width - self.width - 10px;
+        text: root.arrow ? "›" : root.keys;
+        color: Theme.muted;
+        font-size: root.arrow ? 15px : 11px;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.usable;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-action-default => { root.activated(); }
+        clicked => { root.activated(); }
+    }
+}
+
 component BarButton inherits Rectangle {
     in property <string> text;
     in property <string> tooltip;
@@ -268,6 +299,12 @@ export component AppWindow inherits Window {
     in property <string> confirm-text;
     in property <string> confirm-button;
     callback confirm-accepted();
+    // App menu: updates and about (dialogs below).
+    callback check-updates();
+    in-out property <bool> about-open;
+    in property <string> app-version;
+    callback about-action(string);
+
     // File menu (M5): what file-action(i) does is listed in main.rs.
     in property <bool> has-rotation;
     callback file-action(int);
@@ -314,6 +351,10 @@ export component AppWindow inherits Window {
         key-pressed(event) => {
             if root.settings-open {
                 if event.text == Key.Escape { root.close-settings(); }
+                return accept;
+            }
+            if root.about-open {
+                if event.text == Key.Escape || event.text == Key.Return { root.about-open = false; }
                 return accept;
             }
             if event.modifiers.control && event.text == "," {
@@ -474,49 +515,72 @@ export component AppWindow inherits Window {
                             BarButton { icon: Icons.minimize; tooltip: @tr("Minimize"); button-width: 30px; y: 6px; clicked => { root.minimize-window(); } }
                             BarButton { icon: root.is-maximized ? Icons.restore : Icons.maximize; tooltip: @tr("Maximize"); button-width: 30px; y: 6px; clicked => { root.toggle-maximize(); } }
                         }
-                        // Brand
-                        HorizontalLayout {
-                            spacing: 8px;
-                            padding-left: 4px;
-                            padding-right: 10px;
-                            Rectangle {
-                                width: 20px;
-                                height: 20px;
-                                y: 10px;
-                                border-radius: 5px;
-                                background: Theme.accent;
+                        // Brand: opens the app menu (open, sort, file, panels, settings, updates, about).
+                        brand := Rectangle {
+                            width: brand-row.preferred-width;
+                            height: 28px;
+                            y: 6px;
+                            border-radius: 6px;
+                            background: brand-touch.has-hover ? Theme.hover : transparent;
+                            brand-row := HorizontalLayout {
+                                spacing: 8px;
+                                padding-left: 4px;
+                                padding-right: 8px;
+                                Rectangle {
+                                    width: 20px;
+                                    height: 20px;
+                                    y: 4px;
+                                    border-radius: 5px;
+                                    background: Theme.accent;
+                                    Text {
+                                        text: "V+";
+                                        color: Theme.accent-fg;
+                                        font-size: 10px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
                                 Text {
-                                    text: "V+";
-                                    color: Theme.accent-fg;
-                                    font-size: 10px;
-                                    font-weight: 800;
-                                    horizontal-alignment: center;
+                                    text: @tr("Viewer+") + "  ▾";
+                                    color: Theme.fg;
+                                    font-weight: 700;
                                     vertical-alignment: center;
                                 }
                             }
-                            Text {
-                                text: @tr("Viewer+");
-                                color: Theme.fg;
-                                font-weight: 700;
-                                vertical-alignment: center;
+                            brand-touch := TouchArea {
+                                accessible-role: button;
+                                accessible-label: @tr("Menu");
+                                accessible-action-default => { app-menu.show(); }
+                                clicked => { app-menu.show(); }
                             }
                         }
-                        BarButton { text: @tr("Open"); tooltip: @tr("Open (Ctrl+O)"); button-width: 44px; y: 6px; clicked => { root.open-file(); } }
-                        BarButton {
-                            text: root.sort-label;
-                            tooltip: @tr("Sort");
-                            button-width: 112px;
-                            y: 6px;
-                            clicked => { sort-popup.show(); }
-                        }
-                        BarButton {
-                            text: @tr("File");
-                            tooltip: @tr("File actions");
-                            y: 6px;
-                            clicked => { file-popup.show(); }
+                        app-menu := PopupWindow {
+                            x: brand.x;
+                            y: 38px;
+                            width: 260px;
+                            Rectangle {
+                                background: Theme.bar;
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    MenuItem { label: @tr("Open…"); keys: "Ctrl+O"; activated => { root.open-file(); } }
+                                    MenuItem { label: @tr("Sort") + ": " + root.sort-label; arrow: true; activated => { sort-popup.show(); } }
+                                    MenuItem { label: @tr("File"); arrow: true; usable: root.has-image; activated => { file-popup.show(); } }
+                                    Rectangle { height: 1px; background: Theme.line; }
+                                    MenuItem { label: root.panel-open ? @tr("Hide info panel") : @tr("Show info panel"); keys: "I"; activated => { root.toggle-panel(); } }
+                                    MenuItem { label: root.strip-visible ? @tr("Hide thumbnail strip") : @tr("Show thumbnail strip"); keys: "F"; activated => { root.toggle-strip(); } }
+                                    MenuItem { label: @tr("Settings…"); keys: "Ctrl+,"; activated => { root.open-settings(); } }
+                                    Rectangle { height: 1px; background: Theme.line; }
+                                    MenuItem { label: @tr("Check for updates…"); activated => { root.check-updates(); } }
+                                    MenuItem { label: @tr("About Viewer+"); activated => { root.about-open = true; } }
+                                }
+                            }
                         }
                         file-popup := PopupWindow {
-                            x: 260px;
+                            x: brand.x + 250px;
                             y: 38px;
                             width: 280px;
                             Rectangle {
@@ -556,7 +620,7 @@ export component AppWindow inherits Window {
                             }
                         }
                         sort-popup := PopupWindow {
-                            x: 140px;
+                            x: brand.x + 250px;
                             y: 38px;
                             width: 180px;
                             Rectangle {
@@ -621,8 +685,6 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 2px;
                         alignment: end;
-                        BarButton { text: @tr("Settings"); tooltip: @tr("Settings (Ctrl+,)"); button-width: 44px; y: 6px; clicked => { root.open-settings(); } }
-                        BarButton { text: @tr("Info"); tooltip: @tr("Info (I)"); button-width: 44px; y: 6px; clicked => { root.toggle-panel(); } }
                         BarButton { icon: Icons.rotate-left; tooltip: @tr("Rotate left (L)"); y: 6px; clicked => { root.transform-image(0); } }
                         BarButton { icon: Icons.rotate-right; tooltip: @tr("Rotate right (R)"); y: 6px; clicked => { root.transform-image(1); } }
                         Rectangle { width: 6px; }
@@ -1093,11 +1155,20 @@ export component AppWindow inherits Window {
             }
         }
 
-        // ---- Settings page ----
+        // ---- Settings: modal dialog over a dimmed window ----
         if root.settings-open: Rectangle {
-            y: 40px;
-            height: root.height - 40px;
+            background: #00000080;
+            TouchArea { clicked => { root.close-settings(); } }
+            Rectangle {
+            width: min(920px, root.width - 48px);
+            height: min(660px, root.height - 48px);
+            border-radius: 12px;
+            clip: true;
             background: Theme.bg;
+            border-width: 1px;
+            border-color: Theme.line;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
             TouchArea { }
             VerticalLayout {
                 // Header: back, title, search.
@@ -1111,14 +1182,13 @@ export component AppWindow inherits Window {
                         padding-top: 10px;
                         padding-bottom: 10px;
                         spacing: 14px;
-                        alignment: start;
-                        Button { text: @tr("← Back"); clicked => { root.close-settings(); } }
                         Text { text: @tr("Settings"); color: Theme.fg; font-size: 16px; font-weight: 700; vertical-alignment: center; }
                         search := LineEdit {
-                            width: 320px;
+                            horizontal-stretch: 1;
                             placeholder-text: @tr("⌕ Search settings (e.g. background, shortcuts, colour)");
                             edited(text) => { root.settings-search(text); }
                         }
+                        BarButton { icon: Icons.close; tooltip: @tr("Close"); button-width: 32px; clicked => { root.close-settings(); } }
                     }
                 }
                 HorizontalLayout {
@@ -1224,6 +1294,59 @@ export component AppWindow inherits Window {
                                 color: Theme.muted;
                             }
                         }
+                    }
+                }
+            }
+            }
+        }
+
+        // ---- About ----
+        if root.about-open: Rectangle {
+            background: #00000080;
+            TouchArea { clicked => { root.about-open = false; } }
+            Rectangle {
+                width: min(420px, root.width - 48px);
+                height: about-col.preferred-height;
+                border-radius: 12px;
+                background: Theme.bar;
+                border-width: 1px;
+                border-color: Theme.line;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #00000080;
+                TouchArea { }
+                about-col := VerticalLayout {
+                    padding: 26px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 64px;
+                            height: 64px;
+                            border-radius: 16px;
+                            background: Theme.accent;
+                            Text { text: "V+"; color: Theme.accent-fg; font-size: 28px; font-weight: 800; }
+                        }
+                    }
+                    Text { text: @tr("Viewer+"); color: Theme.fg; font-size: 20px; font-weight: 800; horizontal-alignment: center; }
+                    Text { text: @tr("Version {}", root.app-version); color: Theme.muted; horizontal-alignment: center; }
+                    Text {
+                        text: @tr("A fast image viewer that opens many formats. Free and open source for everyone, funded by donations.");
+                        color: Theme.fg;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    Text { text: "GPL-3.0-or-later · © 2026 ViewerPlus contributors"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        padding-top: 6px;
+                        Button { text: @tr("Source code"); clicked => { root.about-action("source"); } }
+                        Button { text: @tr("Open source licences"); clicked => { root.about-action("licenses"); } }
+                        Button { text: @tr("Check for updates…"); clicked => { root.about-action("updates"); } }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Button { text: @tr("Close"); primary: true; clicked => { root.about-open = false; root.focus-viewer(); } }
                     }
                 }
             }

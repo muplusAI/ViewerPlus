@@ -20,6 +20,7 @@ mod mac_open;
 mod settings;
 mod settings_page;
 mod thumbs;
+mod updates;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -112,6 +113,8 @@ struct State {
     pending_strip: Option<(PathBuf, viewerplus_core::strip::StripMode)>,
     /// File waiting for "Move to trash" to be confirmed.
     pending_delete: Option<PathBuf>,
+    /// Release page waiting for "Download" in the update dialog.
+    pending_url: Option<String>,
 }
 
 thread_local! {
@@ -187,6 +190,7 @@ fn main() -> Result<(), slint::PlatformError> {
     install_window_hooks(&ui);
     apply_theme(&ui);
     fill_language_texts(&ui);
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     install_frame_hooks(&ui, started, options.startup_bench);
 
     if options.file.is_none() && options.startup_bench {
@@ -208,6 +212,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let file = file.or_else(|| mac_open::take_and_listen(open_from_os));
         if let Some(file) = &file {
             open_path(&ui, file);
+        }
+        if STATE.with_borrow(|s| s.settings.check_updates_at_start) {
+            check_updates(&ui, false);
         }
     });
 
@@ -509,11 +516,37 @@ fn connect_callbacks(ui: &AppWindow) {
     ui.on_confirm_accepted(move || {
         let Some(ui) = w.upgrade() else { return };
         ui.set_confirm_open(false);
-        match STATE.with_borrow_mut(|s| s.pending_delete.take()) {
-            Some(path) => trash_current(&ui, &path),
-            None => run_strip(&ui),
+        if let Some(url) = STATE.with_borrow_mut(|s| s.pending_url.take()) {
+            open_url(&url);
+        } else if let Some(path) = STATE.with_borrow_mut(|s| s.pending_delete.take()) {
+            trash_current(&ui, &path);
+        } else {
+            run_strip(&ui);
         }
         ui.invoke_focus_viewer();
+    });
+
+    let w = ui.as_weak();
+    ui.on_check_updates(move || {
+        let Some(ui) = w.upgrade() else { return };
+        check_updates(&ui, true);
+    });
+
+    let w = ui.as_weak();
+    ui.on_about_action(move |action| {
+        let Some(ui) = w.upgrade() else { return };
+        match action.as_str() {
+            "source" => open_url("https://github.com/muplusAI/ViewerPlus"),
+            "licenses" => match licence_notice() {
+                Some(path) => open_url(&path.display().to_string()),
+                None => toast(&ui, i18n::t("The licence notice comes with the installed app")),
+            },
+            "updates" => {
+                ui.set_about_open(false);
+                check_updates(&ui, true);
+            }
+            _ => {}
+        }
     });
 
     let w = ui.as_weak();
@@ -1496,7 +1529,10 @@ fn request_strip(ui: &AppWindow, mode: i32) {
             "Remove all",
         ),
     };
-    STATE.with_borrow_mut(|s| s.pending_strip = Some((path, mode)));
+    STATE.with_borrow_mut(|s| {
+        s.pending_strip = Some((path, mode));
+        s.pending_url = None;
+    });
     ui.set_confirm_title(i18n::t(title).into());
     ui.set_confirm_text(i18n::t(text).into());
     ui.set_confirm_button(i18n::t(button).into());
@@ -1867,6 +1903,43 @@ fn rename_current(new_name: &str) -> Result<(), String> {
     })
 }
 
+/// Asks GitHub Releases for a newer version in the background. `asked`:
+/// the user picked it (report every outcome); otherwise it is the start-up
+/// check, which stays quiet unless there is an update.
+fn check_updates(ui: &AppWindow, asked: bool) {
+    if asked {
+        toast(ui, i18n::t("Checking for updates…"));
+    }
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = updates::check();
+        let _ = w.upgrade_in_event_loop(move |ui| match result {
+            Ok(updates::UpdateResult::Available { version, url }) => {
+                STATE.with_borrow_mut(|s| {
+                    s.pending_url = Some(url);
+                    s.pending_delete = None;
+                    s.pending_strip = None;
+                });
+                ui.set_confirm_title(i18n::tf("Viewer+ {version} is available", &[("version", &version)]).into());
+                ui.set_confirm_text(
+                    i18n::tf(
+                        "You have {current}. The download page opens in your browser; install the new version over this one. Your settings stay.",
+                        &[("current", &env!("CARGO_PKG_VERSION"))],
+                    )
+                    .into(),
+                );
+                ui.set_confirm_button(i18n::t("Open download page").into());
+                ui.set_confirm_open(true);
+            }
+            Ok(updates::UpdateResult::UpToDate) if asked => {
+                toast(&ui, &i18n::tf("Viewer+ is up to date ({version})", &[("version", &env!("CARGO_PKG_VERSION"))]))
+            }
+            Err(e) if asked => toast(&ui, &i18n::tf("Could not check for updates: {error}", &[("error", &e)])),
+            _ => {}
+        });
+    });
+}
+
 /// The File menu and its shortcuts (M5), by the index in `file-actions` (app.slint).
 fn file_action(ui: &AppWindow, action: i32) {
     let Some(current) = STATE.with_borrow(|s| s.current.clone()) else { return };
@@ -1912,7 +1985,10 @@ fn file_action(ui: &AppWindow, action: i32) {
             }
         }
         3 => {
-            STATE.with_borrow_mut(|s| s.pending_delete = Some(path.clone()));
+            STATE.with_borrow_mut(|s| {
+                s.pending_delete = Some(path.clone());
+                s.pending_url = None;
+            });
             ui.set_confirm_title(i18n::t("Move to trash?").into());
             ui.set_confirm_text(
                 i18n::tf(
