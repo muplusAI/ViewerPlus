@@ -90,8 +90,8 @@ msgstr "이 파일은 여는 데 오래 걸리고 있습니다"
 msgid "Skip →"
 msgstr "건너뛰기 →"
 
-msgid "📍 This photo contains its location"
-msgstr "📍 이 사진에는 위치 정보가 있습니다"
+msgid "This photo contains its location"
+msgstr "이 사진에는 위치 정보가 있습니다"
 
 msgid "View on map"
 msgstr "지도에서 보기"
@@ -108,8 +108,8 @@ msgstr "취소"
 msgid "← Back"
 msgstr "← 돌아가기"
 
-msgid "⌕ Search settings (e.g. background, shortcuts, colour)"
-msgstr "⌕ 설정 검색 (예: 배경, 단축키, 색)"
+msgid "Search settings (e.g. background, shortcuts, colour)"
+msgstr "설정 검색 (예: 배경, 단축키, 색)"
 
 msgid "No matching settings"
 msgstr "찾는 설정이 없습니다"

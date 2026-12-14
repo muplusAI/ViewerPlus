@@ -17,6 +17,31 @@ export global Icons {
     // Circular arrows for rotate left / right.
     out property <string> rotate-left: "M 2.2 3 A 4 4 0 1 1 1.2 6.5 M 2.2 0.6 L 2.2 3 L 4.6 3";
     out property <string> rotate-right: "M 7.8 3 A 4 4 0 1 0 8.8 6.5 M 7.8 0.6 L 7.8 3 L 5.4 3";
+    // Symbols drawn as paths: system fonts (e.g. Windows) lack ▾ ⌕ ● ▶ and emoji.
+    out property <string> chevron-down: "M 2 3.5 L 5 6.5 L 8 3.5";
+    out property <string> chevron-right: "M 3.5 2 L 6.5 5 L 3.5 8";
+    out property <string> check: "M 1.5 5.2 L 4 7.7 L 8.5 2.5";
+    out property <string> search: "M 6.2 6.2 L 9.3 9.3 M 7 4 A 3 3 0 1 1 1 4 A 3 3 0 1 1 7 4";
+    out property <string> play: "M 2.5 1 L 8.5 5 L 2.5 9 Z";
+    out property <string> pause: "M 3 1.5 L 3 8.5 M 7 1.5 L 7 8.5";
+    out property <string> pin: "M 5 9.5 L 1.9 5.3 A 3.6 3.6 0 1 1 8.1 5.3 Z M 6.2 3.8 A 1.2 1.2 0 1 1 3.8 3.8 A 1.2 1.2 0 1 1 6.2 3.8";
+}
+
+// A 10x10 vector symbol, stroked (or filled) in one colour.
+component Icon inherits Path {
+    in property <string> icon;
+    in property <color> color: Theme.fg;
+    in property <bool> filled;
+    width: 10px;
+    height: 10px;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 10;
+    viewbox-height: 10;
+    commands: root.icon;
+    stroke: root.color;
+    stroke-width: 1.3px;
+    fill: root.filled ? root.color : transparent;
 }
 
 export global Theme {
@@ -85,12 +110,18 @@ component MenuItem inherits Rectangle {
         color: root.usable ? Theme.fg : Theme.muted;
         vertical-alignment: center;
     }
-    Text {
+    if !root.arrow: Text {
         x: parent.width - self.width - 10px;
-        text: root.arrow ? "›" : root.keys;
+        text: root.keys;
         color: Theme.muted;
-        font-size: root.arrow ? 15px : 11px;
+        font-size: 11px;
         vertical-alignment: center;
+    }
+    if root.arrow: Icon {
+        x: parent.width - self.width - 12px;
+        y: (parent.height - self.height) / 2;
+        icon: Icons.chevron-right;
+        color: Theme.muted;
     }
     touch := TouchArea {
         enabled: root.usable;
@@ -542,11 +573,12 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 Text {
-                                    text: @tr("Viewer+") + "  ▾";
+                                    text: @tr("Viewer+");
                                     color: Theme.fg;
                                     font-weight: 700;
                                     vertical-alignment: center;
                                 }
+                                Icon { y: 9px; icon: Icons.chevron-down; color: Theme.muted; }
                             }
                             brand-touch := TouchArea {
                                 accessible-role: button;
@@ -634,9 +666,15 @@ export component AppWindow inherits Window {
                                         height: 28px;
                                         border-radius: 4px;
                                         background: key-touch.has-hover ? Theme.hover : transparent;
-                                        Text {
+                                        if i == root.sort-index: Icon {
                                             x: 10px;
-                                            text: (i == root.sort-index ? "● " : "   ") + key;
+                                            y: (parent.height - self.height) / 2;
+                                            icon: Icons.check;
+                                            color: Theme.accent;
+                                        }
+                                        Text {
+                                            x: 28px;
+                                            text: key;
                                             color: Theme.fg;
                                             vertical-alignment: center;
                                         }
@@ -671,9 +709,10 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // File name in the middle
+                    // File name in the middle (empty when no image is open: the
+                    // app name already sits on the menu button at the left)
                     Text {
-                        text: root.file-name == "" ? @tr("Viewer+") : root.file-name;
+                        text: root.file-name;
                         color: Theme.fg;
                         font-weight: 600;
                         vertical-alignment: center;
@@ -698,7 +737,7 @@ export component AppWindow inherits Window {
                             border-width: 1px;
                             border-color: Theme.line;
                             Text {
-                                text: root.zoom-text == "" ? "—" : root.zoom-text;
+                                text: root.zoom-text == "" ? "-" : root.zoom-text;
                                 color: Theme.fg;
                                 font-family: "Consolas";
                                 horizontal-alignment: center;
@@ -1006,7 +1045,11 @@ export component AppWindow inherits Window {
                             gps-col := VerticalLayout {
                                 padding: 10px;
                                 spacing: 6px;
-                                Text { text: @tr("📍 This photo contains its location"); color: Theme.accent; font-weight: 700; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Icon { y: 3px; icon: Icons.pin; color: Theme.accent; }
+                                    Text { text: @tr("This photo contains its location"); color: Theme.accent; font-weight: 700; wrap: word-wrap; horizontal-stretch: 1; }
+                                }
                                 Text { text: root.gps-text; color: Theme.fg; font-family: "Consolas"; wrap: word-wrap; }
                                 HorizontalLayout {
                                     spacing: 6px;
@@ -1113,11 +1156,21 @@ export component AppWindow inherits Window {
                         overflow: elide;
                         horizontal-stretch: 1;
                     }
-                    if root.animated: Text {
-                        text: (root.anim-paused ? "‖ " : "▶ ") + root.frame-text + "    ";
-                        color: Theme.muted;
-                        font-size: 11.5px;
-                        vertical-alignment: center;
+                    if root.animated: HorizontalLayout {
+                        spacing: 5px;
+                        padding-right: 16px;
+                        Icon {
+                            y: (parent.height - self.height) / 2;
+                            icon: root.anim-paused ? Icons.pause : Icons.play;
+                            filled: !root.anim-paused;
+                            color: Theme.muted;
+                        }
+                        Text {
+                            text: root.frame-text;
+                            color: Theme.muted;
+                            font-size: 11.5px;
+                            vertical-alignment: center;
+                        }
                     }
                     Text {
                         text: root.position-text;
@@ -1183,9 +1236,10 @@ export component AppWindow inherits Window {
                         padding-bottom: 10px;
                         spacing: 14px;
                         Text { text: @tr("Settings"); color: Theme.fg; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+                        VerticalLayout { alignment: center; Icon { width: 14px; height: 14px; icon: Icons.search; color: Theme.muted; } }
                         search := LineEdit {
                             horizontal-stretch: 1;
-                            placeholder-text: @tr("⌕ Search settings (e.g. background, shortcuts, colour)");
+                            placeholder-text: @tr("Search settings (e.g. background, shortcuts, colour)");
                             edited(text) => { root.settings-search(text); }
                         }
                         BarButton { icon: Icons.close; tooltip: @tr("Close"); button-width: 32px; clicked => { root.close-settings(); } }
@@ -1335,7 +1389,7 @@ export component AppWindow inherits Window {
                         wrap: word-wrap;
                         horizontal-alignment: center;
                     }
-                    Text { text: "GPL-3.0-or-later · © 2026 ViewerPlus contributors"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+                    Text { text: "GPL-3.0-or-later · 2026 ViewerPlus contributors"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
                     HorizontalLayout {
                         alignment: center;
                         spacing: 8px;
