@@ -709,9 +709,10 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // File name in the middle
+                    // File name in the middle (empty when no image is open: the
+                    // app name already sits on the menu button at the left)
                     Text {
-                        text: root.file-name == "" ? @tr("Viewer+") : root.file-name;
+                        text: root.file-name;
                         color: Theme.fg;
                         font-weight: 600;
                         vertical-alignment: center;
