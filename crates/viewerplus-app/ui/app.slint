@@ -503,7 +503,13 @@ export component AppWindow inherits Window {
                                             color: Theme.fg;
                                             vertical-alignment: center;
                                         }
-                                        key-touch := TouchArea { clicked => { root.sort-chosen(i, root.sort-descending); } }
+                                        key-touch := TouchArea {
+                                            accessible-role: button;
+                                            accessible-label: key;
+                                            accessible-checked: i == root.sort-index;
+                                            accessible-action-default => { root.sort-chosen(i, root.sort-descending); }
+                                            clicked => { root.sort-chosen(i, root.sort-descending); }
+                                        }
                                     }
                                     Rectangle { height: 1px; background: Theme.line; }
                                     Rectangle {
@@ -516,7 +522,12 @@ export component AppWindow inherits Window {
                                             color: Theme.fg;
                                             vertical-alignment: center;
                                         }
-                                        dir-touch := TouchArea { clicked => { root.sort-chosen(root.sort-index, !root.sort-descending); } }
+                                        dir-touch := TouchArea {
+                                            accessible-role: button;
+                                            accessible-label: root.sort-descending ? @tr("↓ Descending (switch)") : @tr("↑ Ascending (switch)");
+                                            accessible-action-default => { root.sort-chosen(root.sort-index, !root.sort-descending); }
+                                            clicked => { root.sort-chosen(root.sort-index, !root.sort-descending); }
+                                        }
                                     }
                                 }
                             }
@@ -649,20 +660,63 @@ export component AppWindow inherits Window {
                     clicked => { root.next-image(); }
                 }
 
-                // Start screen / loading
-                if !root.has-image && root.error-text == "": VerticalLayout {
-                    alignment: center;
-                    spacing: 10px;
-                    Text {
-                        text: root.loading ? @tr("Opening…") : @tr("Drop an image here or open one (Ctrl+O)");
-                        color: root.background-mode == 3 ? #1d2026 : Theme.fg;
-                        font-size: 15px;
-                        horizontal-alignment: center;
-                    }
-                    if !root.loading: Text {
-                        text: "Drop an image here or press Ctrl+O";
-                        color: Theme.muted;
-                        horizontal-alignment: center;
+                // Start screen / loading (UI 10.2): what to do, what opens, and
+                // that the app stays offline.
+                if root.loading && !root.has-image && root.error-text == "": Text {
+                    text: @tr("Opening…");
+                    color: root.background-mode == 3 ? #1d2026 : Theme.fg;
+                    font-size: 15px;
+                }
+                if !root.loading && !root.has-image && root.error-text == "": Rectangle {
+                    width: min(520px, canvas.width - 40px);
+                    height: start-layout.preferred-height;
+                    border-radius: 14px;
+                    background: Theme.bar;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    start-layout := VerticalLayout {
+                        padding: 28px;
+                        spacing: 12px;
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 56px;
+                                height: 56px;
+                                border-radius: 14px;
+                                background: Theme.accent;
+                                Text { text: "V+"; color: Theme.accent-fg; font-size: 24px; font-weight: 800; }
+                            }
+                        }
+                        Text {
+                            text: @tr("Drop an image here or open one (Ctrl+O)");
+                            color: Theme.fg;
+                            font-size: 16px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Open an image…");
+                                primary: true;
+                                clicked => { root.open-file(); }
+                            }
+                        }
+                        Text {
+                            text: "JPEG · PNG · GIF · WebP · AVIF · JPEG XL · HEIC · TIFF · BMP · SVG · RAW (DNG, CR3, NEF, ARW …)";
+                            color: Theme.muted;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Free and open source · never goes online by itself");
+                            color: Theme.muted;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                        }
                     }
                 }
 
@@ -860,6 +914,9 @@ export component AppWindow inherits Window {
                         }
                     }
                     cell-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: item.name;
+                        accessible-action-default => { root.thumb-clicked(item.index); }
                         clicked => { root.thumb-clicked(item.index); }
                         changed has-hover => {
                             if self.has-hover {
@@ -989,7 +1046,13 @@ export component AppWindow inherits Window {
                                     font-weight: i == root.settings-category ? 700 : 400;
                                     vertical-alignment: center;
                                 }
-                                cat-touch := TouchArea { clicked => { root.settings-category-chosen(i); } }
+                                cat-touch := TouchArea {
+                                    accessible-role: tab;
+                                    accessible-label: cat;
+                                    accessible-item-selected: i == root.settings-category;
+                                    accessible-action-default => { root.settings-category-chosen(i); }
+                                    clicked => { root.settings-category-chosen(i); }
+                                }
                             }
                         }
                     }
@@ -1038,7 +1101,13 @@ export component AppWindow inherits Window {
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
                                                 }
-                                                opt-touch := TouchArea { clicked => { root.setting-chosen(item.id, k); } }
+                                                opt-touch := TouchArea {
+                                                    accessible-role: radio-button;
+                                                    accessible-label: item.title + ": " + opt;
+                                                    accessible-checked: k == item.selected;
+                                                    accessible-action-default => { root.setting-chosen(item.id, k); }
+                                                    clicked => { root.setting-chosen(item.id, k); }
+                                                }
                                             }
                                         }
                                     }

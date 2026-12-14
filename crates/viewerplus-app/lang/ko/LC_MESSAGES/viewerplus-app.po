@@ -534,3 +534,9 @@ msgstr "RAW 파일을 열 수 없습니다: "
 
 msgid "Unsupported format"
 msgstr "지원하지 않는 형식"
+
+msgid "Open an image…"
+msgstr "이미지 열기…"
+
+msgid "Free and open source · never goes online by itself"
+msgstr "무료 오픈소스 · 스스로 인터넷에 접속하지 않음"

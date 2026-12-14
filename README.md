@@ -99,6 +99,10 @@ Rust core + [Slint](https://slint.dev) UI. The UI toolkit is confirmed after a t
 | F2 | Rename file |
 | Tab | Hide toolbars (immersive mode) |
 | F11 | Full screen |
+| Ctrl+, | Settings (theme, language, colour, privacy) |
+
+### Translations
+The interface text is English. Korean lives in `crates/viewerplus-app/lang/ko/LC_MESSAGES/viewerplus-app.po`, shared by the Slint UI (`@tr()`) and the Rust code (`i18n::t()`). To add strings from `app.slint`, run `slint-tr-extractor --no-default-translation-context crates/viewerplus-app/ui/app.slint -o new.pot` and merge.
 
 ### Contributing
 See [CONTRIBUTING.md](CONTRIBUTING.md). Please sign off your commits (DCO).
