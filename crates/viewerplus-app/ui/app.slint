@@ -2,7 +2,8 @@
 // Copyright (C) 2026 ViewerPlus contributors
 
 // Spike UI for 뷰어+ / Viewer+.
-import { LineEdit, Button } from "std-widgets.slint";
+import { LineEdit, Button, Palette } from "std-widgets.slint";
+export { Palette }
 
 // Colours follow the confirmed mockup (시안/확정시안.html, dark theme).
 
@@ -19,16 +20,20 @@ export global Icons {
 }
 
 export global Theme {
-    out property <color> bg: #131417;
-    out property <color> canvas: #0f1012;
-    out property <color> bar: #202126;
-    out property <color> fg: #e7e8ec;
-    out property <color> muted: #8d919c;
-    out property <color> line: #2c2e34;
-    out property <color> accent: #f0a43a;
-    out property <color> accent-fg: #2a1a00;
-    out property <color> hover: #2a2c32;
-    out property <color> warn: #ff8a5c;
+    // Set from Rust: dark (default), light, or the OS choice (FR-OS-02).
+    in-out property <bool> dark: true;
+    out property <color> bg: dark ? #131417 : #eceef1;
+    out property <color> canvas: dark ? #0f1012 : #dfe2e6;
+    out property <color> bar: dark ? #202126 : #ffffff;
+    out property <color> panel: dark ? #1c1d21 : #f7f8fa;
+    out property <color> fg: dark ? #e7e8ec : #1d2026;
+    out property <color> muted: dark ? #8d919c : #636a78;
+    out property <color> line: dark ? #2c2e34 : #d6d9df;
+    out property <color> accent: dark ? #f0a43a : #c97a06;
+    out property <color> accent-fg: dark ? #2a1a00 : #ffffff;
+    out property <color> hover: dark ? #2a2c32 : #e8eaee;
+    out property <color> warn: dark ? #ff8a5c : #c8471a;
+    out property <color> gps-bg: dark ? #3a2a14 : #fff1dc;
     out property <color> close-hover: #c42b1c;
 }
 
@@ -42,6 +47,17 @@ export struct InfoRow {
 export struct InfoSection {
     title: string,
     rows: [InfoRow],
+}
+
+// One row of the settings page. `options` are segmented choices; `action`
+// is a button label instead; neither means the row only shows `desc`.
+export struct SettingItem {
+    id: string,
+    title: string,
+    desc: string,
+    options: [string],
+    selected: int,
+    action: string,
 }
 
 export struct ThumbItem {
@@ -254,12 +270,37 @@ export component AppWindow inherits Window {
     callback sort-chosen(int, bool);
     callback strip-scrolled(float);
     callback strip-resized(length);
+    callback toggle-strip();
     callback toggle-animation();
     callback step-frame(int);
     public function focus-viewer() { keys.focus(); }
+    public function apply-theme(dark: bool) {
+        Theme.dark = dark;
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Settings page (UI 10.3): categories on the left, cards on the right.
+    in-out property <bool> settings-open;
+    in property <[string]> settings-categories;
+    in property <int> settings-category;
+    in property <[SettingItem]> settings-items;
+    callback open-settings();
+    callback close-settings();
+    callback settings-category-chosen(int);
+    callback settings-search(string);
+    callback setting-chosen(string, int);
+    callback setting-action(string);
 
     keys := FocusScope {
         key-pressed(event) => {
+            if root.settings-open {
+                if event.text == Key.Escape { root.close-settings(); }
+                return accept;
+            }
+            if event.modifiers.control && event.text == "," {
+                root.open-settings();
+                return accept;
+            }
             if root.confirm-open {
                 if event.text == Key.Escape { root.confirm-open = false; }
                 return accept;
@@ -352,8 +393,12 @@ export component AppWindow inherits Window {
                 root.toggle-fullscreen();
                 return accept;
             }
-            if event.text == Key.Tab {
+            if event.text == Key.Tab || (!root.rename-open && (event.text == "t" || event.text == "T")) {
                 root.toolbar-visible = !root.toolbar-visible;
+                return accept;
+            }
+            if !root.rename-open && (event.text == "f" || event.text == "F") {
+                root.toggle-strip();
                 return accept;
             }
             if event.text == Key.Escape && root.rename-open {
@@ -490,6 +535,7 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 2px;
                         alignment: end;
+                        BarButton { text: "설정"; tooltip: "설정 (Ctrl+,) / Settings"; button-width: 44px; y: 6px; clicked => { root.open-settings(); } }
                         BarButton { text: "정보"; tooltip: "정보 패널 (I) / Info"; button-width: 44px; y: 6px; clicked => { root.toggle-panel(); } }
                         BarButton { icon: Icons.rotate-left; tooltip: "왼쪽으로 회전 (L) / Rotate left"; y: 6px; clicked => { root.transform-image(0); } }
                         BarButton { icon: Icons.rotate-right; tooltip: "오른쪽으로 회전 (R) / Rotate right"; y: 6px; clicked => { root.transform-image(1); } }
@@ -733,7 +779,7 @@ export component AppWindow inherits Window {
                         Text { text: "정보"; color: Theme.fg; font-size: 15px; font-weight: 700; }
                         if root.has-gps: Rectangle {
                             border-radius: 6px;
-                            background: #3a2a14;
+                            background: Theme.gps-bg;
                             border-width: 1px;
                             border-color: Theme.accent;
                             height: gps-col.preferred-height;
@@ -881,6 +927,130 @@ export component AppWindow inherits Window {
                         spacing: 8px;
                         Button { text: "취소"; clicked => { root.confirm-open = false; root.focus-viewer(); } }
                         Button { text: root.confirm-button; primary: true; clicked => { root.confirm-accepted(); } }
+                    }
+                }
+            }
+        }
+
+        // ---- Settings page ----
+        if root.settings-open: Rectangle {
+            y: 40px;
+            height: root.height - 40px;
+            background: Theme.bg;
+            TouchArea { }
+            VerticalLayout {
+                // Header: back, title, search.
+                Rectangle {
+                    height: 52px;
+                    background: Theme.bar;
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 14px;
+                        alignment: start;
+                        Button { text: "← 돌아가기"; clicked => { root.close-settings(); } }
+                        Text { text: "설정"; color: Theme.fg; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+                        search := LineEdit {
+                            width: 320px;
+                            placeholder-text: "⌕ 설정 검색 (예: 배경, 단축키, 색)";
+                            edited(text) => { root.settings-search(text); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    // Categories
+                    Rectangle {
+                        width: 200px;
+                        background: Theme.panel;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 2px;
+                            alignment: start;
+                            for cat[i] in root.settings-categories: Rectangle {
+                                height: 34px;
+                                border-radius: 6px;
+                                background: i == root.settings-category ? Theme.hover : cat-touch.has-hover ? Theme.hover : transparent;
+                                Rectangle {
+                                    x: 0;
+                                    width: 3px;
+                                    height: 18px;
+                                    border-radius: 2px;
+                                    background: i == root.settings-category ? Theme.accent : transparent;
+                                }
+                                Text {
+                                    x: 14px;
+                                    text: cat;
+                                    color: i == root.settings-category ? Theme.fg : Theme.muted;
+                                    font-weight: i == root.settings-category ? 700 : 400;
+                                    vertical-alignment: center;
+                                }
+                                cat-touch := TouchArea { clicked => { root.settings-category-chosen(i); } }
+                            }
+                        }
+                    }
+                    // Cards
+                    Flickable {
+                        content-height: cards.preferred-height;
+                        cards := VerticalLayout {
+                            padding: 20px;
+                            spacing: 10px;
+                            alignment: start;
+                            for item in root.settings-items: Rectangle {
+                                border-radius: 10px;
+                                background: Theme.panel;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                height: card-row.preferred-height;
+                                card-row := HorizontalLayout {
+                                    padding: 14px;
+                                    spacing: 16px;
+                                    VerticalLayout {
+                                        spacing: 3px;
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        Text { text: item.title; color: Theme.fg; font-weight: 700; wrap: word-wrap; }
+                                        if item.desc != "": Text { text: item.desc; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                    }
+                                    if item.options.length > 0: Rectangle {
+                                        border-radius: 7px;
+                                        background: Theme.bg;
+                                        border-width: 1px;
+                                        border-color: Theme.line;
+                                        height: 32px;
+                                        width: seg.preferred-width + 4px;
+                                        seg := HorizontalLayout {
+                                            padding: 2px;
+                                            spacing: 2px;
+                                            for opt[k] in item.options: Rectangle {
+                                                border-radius: 5px;
+                                                background: k == item.selected ? Theme.accent : opt-touch.has-hover ? Theme.hover : transparent;
+                                                width: opt-text.preferred-width + 22px;
+                                                opt-text := Text {
+                                                    text: opt;
+                                                    color: k == item.selected ? Theme.accent-fg : Theme.fg;
+                                                    font-size: 12.5px;
+                                                    font-weight: k == item.selected ? 700 : 400;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                opt-touch := TouchArea { clicked => { root.setting-chosen(item.id, k); } }
+                                            }
+                                        }
+                                    }
+                                    if item.action != "": Button {
+                                        text: item.action;
+                                        clicked => { root.setting-action(item.id); }
+                                    }
+                                }
+                            }
+                            if root.settings-items.length == 0: Text {
+                                text: "찾는 설정이 없습니다";
+                                color: Theme.muted;
+                            }
+                        }
                     }
                 }
             }

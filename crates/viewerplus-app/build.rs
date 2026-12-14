@@ -2,8 +2,9 @@
 // Copyright (C) 2026 ViewerPlus contributors
 
 fn main() {
-    // Dark widgets to match the default dark theme (a light theme comes with settings).
-    let config = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
+    // Fluent widgets; dark or light is chosen at run time through
+    // `Palette.color-scheme` to follow the theme setting.
+    let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI should compile");
 
     // Embed the icon and version info in viewerplus.exe so Explorer and the

@@ -15,6 +15,7 @@
 mod display;
 mod loader;
 mod settings;
+mod settings_page;
 mod thumbs;
 
 use std::cell::RefCell;
@@ -31,7 +32,7 @@ use viewerplus_core::view::{self, PixelRect, Viewport};
 use viewerplus_core::{DecodeError, LoadedImage, Pyramid, Transform, ViewState, folder};
 
 use loader::{LoadResult, Loader, Outcome};
-use settings::{Settings, SortKeySetting, WindowPlacement};
+use settings::{Settings, SortKeySetting, ThemeSetting, WindowPlacement};
 use thumbs::{ThumbResult, Thumbnailer};
 
 slint::include_modules!();
@@ -102,6 +103,8 @@ struct State {
     strip_model: Option<Rc<VecModel<ThumbItem>>>,
     /// Metadata of the current file, read when the info panel is open.
     metadata: Option<(PathBuf, viewerplus_core::metadata::Metadata)>,
+    settings_category: usize,
+    settings_query: String,
     /// File change waiting for the confirmation dialog.
     pending_strip: Option<(PathBuf, viewerplus_core::strip::StripMode)>,
 }
@@ -140,6 +143,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_background_mode(settings.background.ui_index());
     ui.set_toolbar_visible(settings.toolbar_visible);
     ui.set_panel_open(settings.panel_open);
+    viewerplus_core::color::set_settings(settings.color());
     let keys: Vec<slint::SharedString> =
         viewerplus_core::folder::SortKey::ALL.iter().map(|k| k.label().into()).collect();
     ui.set_sort_keys(Rc::new(VecModel::from(keys)).into());
@@ -162,11 +166,8 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let weak = ui.as_weak();
-    let cache = directories::ProjectDirs::from("", "", "ViewerPlus").map(|d| {
-        viewerplus_core::thumbnail::ThumbCache::new(
-            d.cache_dir().join("thumbnails"),
-            viewerplus_core::thumbnail::DEFAULT_CACHE_BYTES,
-        )
+    let cache = thumbnail_dir().map(|d| {
+        viewerplus_core::thumbnail::ThumbCache::new(d, viewerplus_core::thumbnail::DEFAULT_CACHE_BYTES)
     });
     THUMBS.with(|t| {
         *t.borrow_mut() = Some(Thumbnailer::spawn(cache, move |result| {
@@ -180,6 +181,10 @@ fn main() -> Result<(), slint::PlatformError> {
 
     connect_callbacks(&ui);
     install_window_hooks(&ui);
+    apply_theme(&ui);
+    let categories: Vec<slint::SharedString> =
+        settings_page::CATEGORIES.iter().map(|c| (*c).into()).collect();
+    ui.set_settings_categories(Rc::new(VecModel::from(categories)).into());
     install_frame_hooks(&ui, started, options.startup_bench);
 
     if options.file.is_none() && options.startup_bench {
@@ -393,6 +398,71 @@ fn connect_callbacks(ui: &AppWindow) {
     });
 
     let w = ui.as_weak();
+    ui.on_open_settings(move || {
+        let Some(ui) = w.upgrade() else { return };
+        ui.set_settings_open(true);
+        fill_settings(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_close_settings(move || {
+        let Some(ui) = w.upgrade() else { return };
+        ui.set_settings_open(false);
+        STATE.with_borrow_mut(|s| s.settings_query.clear());
+        ui.invoke_focus_viewer();
+    });
+
+    let w = ui.as_weak();
+    ui.on_settings_category_chosen(move |i| {
+        let Some(ui) = w.upgrade() else { return };
+        STATE.with_borrow_mut(|s| s.settings_category = i.max(0) as usize);
+        fill_settings(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_settings_search(move |text| {
+        let Some(ui) = w.upgrade() else { return };
+        STATE.with_borrow_mut(|s| s.settings_query = text.to_string());
+        fill_settings(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_setting_chosen(move |id, index| {
+        let Some(ui) = w.upgrade() else { return };
+        change_setting(&ui, id.as_str(), index.max(0) as usize);
+    });
+
+    let w = ui.as_weak();
+    ui.on_setting_action(move |id| {
+        let Some(ui) = w.upgrade() else { return };
+        match id.as_str() {
+            "clear_thumbs" => {
+                if let Some(dir) = thumbnail_dir() {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+                toast(&ui, "썸네일 캐시를 지웠습니다");
+            }
+            "source" => open_url("https://github.com/muplusAI/ViewerPlus"),
+            _ => {}
+        }
+        fill_settings(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_toggle_strip(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let visible = STATE.with_borrow_mut(|s| {
+            s.settings.strip_visible = !s.settings.strip_visible;
+            s.settings.strip_visible
+        });
+        update_strip(&ui);
+        if visible {
+            center_strip(&ui);
+        }
+        save_settings(&ui);
+    });
+
+    let w = ui.as_weak();
     ui.on_toggle_panel(move || {
         let Some(ui) = w.upgrade() else { return };
         ui.set_panel_open(!ui.get_panel_open());
@@ -477,6 +547,7 @@ fn install_window_hooks(ui: &AppWindow) {
         match event {
             winit::event::WindowEvent::DroppedFile(path) => open_path(&ui, path),
             winit::event::WindowEvent::CloseRequested => save_settings(&ui),
+            winit::event::WindowEvent::ThemeChanged(_) => apply_theme(&ui),
             winit::event::WindowEvent::Resized(_) => {
                 let maximized = window.is_maximized();
                 if ui.get_is_maximized() != maximized {
@@ -566,7 +637,8 @@ fn check_display(ui: &AppWindow) {
         s.monitor_key = Some(key);
         !first || s.current.is_some()
     });
-    let profile = display::profile_for(monitor.as_ref());
+    let use_monitor = STATE.with_borrow(|s| s.settings.use_monitor_profile && s.settings.color_managed);
+    let profile = if use_monitor { display::profile_for(monitor.as_ref()) } else { None };
     let previous = LOADER.with_borrow(|l| {
         l.as_ref().map(|l| {
             let old = l.display_profile();
@@ -734,9 +806,13 @@ fn update_strip(ui: &AppWindow) {
     let wanted = STATE.with_borrow_mut(|s| {
         let model = s.strip_model.clone()?;
         let len = s.files.len();
-        if len < 2 || s.strip_width <= 0.0 {
+        if len < 2 || !s.settings.strip_visible {
             model.set_vec(Vec::new());
             ui.set_strip_visible(false);
+            return None;
+        }
+        ui.set_strip_visible(true);
+        if s.strip_width <= 0.0 {
             return None;
         }
         ui.set_strip_visible(true);
@@ -992,6 +1068,14 @@ fn show(ui: &AppWindow, img: Arc<LoadedImage>) {
             Some(zoom) => {
                 s.view =
                     Some(ViewState { zoom, cx: img.width() as f32 / 2.0, cy: img.height() as f32 / 2.0 });
+                s.fit_mode = false;
+            }
+            None if s.settings.open_actual_size => {
+                s.view = Some(ViewState {
+                    zoom: 1.0,
+                    cx: img.width() as f32 / 2.0,
+                    cy: img.height() as f32 / 2.0,
+                });
                 s.fit_mode = false;
             }
             None => {
@@ -1393,6 +1477,99 @@ fn change_sort(ui: &AppWindow, key: SortKeySetting, descending: bool) {
     if let Some((dir, generation)) = relist {
         list_in_background(ui, dir, generation);
     }
+}
+
+fn thumbnail_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "ViewerPlus").map(|d| d.cache_dir().join("thumbnails"))
+}
+
+fn dir_size(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .map(|it| it.filter_map(Result::ok).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
+        .unwrap_or(0)
+}
+
+/// Dark, light, or what the OS uses (FR-OS-02).
+fn apply_theme(ui: &AppWindow) {
+    let theme = STATE.with_borrow(|s| s.settings.theme);
+    let dark = match theme {
+        ThemeSetting::Dark => true,
+        ThemeSetting::Light => false,
+        ThemeSetting::System => {
+            ui.window().with_winit_window(|w| w.theme()).flatten() != Some(winit::window::Theme::Light)
+        }
+    };
+    ui.invoke_apply_theme(dark);
+}
+
+/// Rebuilds the cards of the settings page.
+fn fill_settings(ui: &AppWindow) {
+    let monitor_profile =
+        LOADER.with_borrow(|l| l.as_ref().and_then(|l| l.display_profile()).map(|p| p.name));
+    let page =
+        settings_page::PageInfo { monitor_profile, cache_bytes: thumbnail_dir().map_or(0, |d| dir_size(&d)) };
+    let (cards, category) = STATE.with_borrow(|s| {
+        let cards = settings_page::all_cards(&s.settings, &page);
+        (settings_page::visible_cards(cards, s.settings_category, &s.settings_query), s.settings_category)
+    });
+    let items: Vec<SettingItem> = cards
+        .into_iter()
+        .map(|c| {
+            let options: Vec<slint::SharedString> = c.options.iter().map(|o| (*o).into()).collect();
+            SettingItem {
+                id: c.id.into(),
+                title: c.title.into(),
+                desc: c.desc.into(),
+                options: Rc::new(VecModel::from(options)).into(),
+                selected: c.selected as i32,
+                action: c.action.into(),
+            }
+        })
+        .collect();
+    ui.set_settings_category(category as i32);
+    ui.set_settings_items(Rc::new(VecModel::from(items)).into());
+}
+
+/// Applies one choice from the settings page right away and saves it.
+fn change_setting(ui: &AppWindow, id: &str, index: usize) {
+    let (before, after) = STATE.with_borrow_mut(|s| {
+        let before = s.settings.clone();
+        settings_page::apply_choice(&mut s.settings, id, index);
+        (before, s.settings.clone())
+    });
+    if after.theme != before.theme {
+        apply_theme(ui);
+    }
+    if after.toolbar_visible != before.toolbar_visible {
+        ui.set_toolbar_visible(after.toolbar_visible);
+    }
+    if after.panel_open != before.panel_open {
+        ui.set_panel_open(after.panel_open);
+        update_panel(ui);
+    }
+    if after.strip_visible != before.strip_visible {
+        update_strip(ui);
+    }
+    if after.background != before.background {
+        ui.set_background_mode(after.background.ui_index());
+    }
+    let colour_changed =
+        after.color() != before.color() || after.use_monitor_profile != before.use_monitor_profile;
+    if colour_changed {
+        viewerplus_core::color::set_settings(after.color());
+        // Re-read the monitor profile and decode again with the new options.
+        STATE.with_borrow_mut(|s| s.monitor_key = None);
+        check_display(ui);
+        let current = STATE.with_borrow_mut(|s| {
+            s.cache.clear();
+            s.current.as_ref().map(|c| c.path.clone())
+        });
+        if let Some(path) = current {
+            request(ui, path);
+        }
+    }
+    save_settings(ui);
+    fill_settings(ui);
 }
 
 /// Error screen text, extra button label and its link for a failed file.

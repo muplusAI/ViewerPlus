@@ -10,6 +10,58 @@
 use image::RgbaImage;
 use lcms2::{ColorSpaceSignature, Flags, InfoType, Intent, Locale, PixelFormat, Profile, Transform};
 
+/// How images without an embedded profile are treated (FR-COLOR-03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Untagged {
+    /// The web and most cameras: assume sRGB (default).
+    #[default]
+    Srgb,
+    /// Assume Display P3 (common for screenshots from Apple devices).
+    DisplayP3,
+    /// Send the values to the monitor unchanged.
+    AsIs,
+}
+
+/// Colour management options chosen in the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColorSettings {
+    /// Off: no conversion at all, pixel values go to the screen as stored (FR-COLOR-05).
+    pub enabled: bool,
+    pub untagged: Untagged,
+}
+
+impl Default for ColorSettings {
+    fn default() -> Self {
+        ColorSettings { enabled: true, untagged: Untagged::Srgb }
+    }
+}
+
+static SETTINGS: std::sync::RwLock<ColorSettings> =
+    std::sync::RwLock::new(ColorSettings { enabled: true, untagged: Untagged::Srgb });
+
+/// Sets the options used by every later [`convert`] call.
+pub fn set_settings(settings: ColorSettings) {
+    *SETTINGS.write().unwrap_or_else(|e| e.into_inner()) = settings;
+}
+
+pub fn settings() -> ColorSettings {
+    *SETTINGS.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Display P3: P3 primaries, D65 white, sRGB transfer curve.
+fn display_p3() -> Option<Profile> {
+    use lcms2::{CIExyY, CIExyYTRIPLE, ToneCurve};
+    let white = CIExyY { x: 0.3127, y: 0.3290, Y: 1.0 };
+    let primaries = CIExyYTRIPLE {
+        Red: CIExyY { x: 0.680, y: 0.320, Y: 1.0 },
+        Green: CIExyY { x: 0.265, y: 0.690, Y: 1.0 },
+        Blue: CIExyY { x: 0.150, y: 0.060, Y: 1.0 },
+    };
+    let curve =
+        ToneCurve::new_parametric(4, &[2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045]).ok()?;
+    Profile::new_rgb(&white, &primaries, &[&curve, &curve, &curve]).ok()
+}
+
 /// The ICC profile of the monitor the window is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayProfile {
@@ -64,6 +116,24 @@ impl ColorInfo {
 /// Converts `img` in place from its embedded `icc` profile (sRGB when there
 /// is none) to the monitor profile, or to sRGB when `display` is `None`.
 pub fn convert(img: &mut RgbaImage, icc: Option<&[u8]>, display: Option<&DisplayProfile>) -> ColorInfo {
+    convert_with(img, icc, display, settings())
+}
+
+/// [`convert`] with explicit options instead of the global settings.
+pub fn convert_with(
+    img: &mut RgbaImage,
+    icc: Option<&[u8]>,
+    display: Option<&DisplayProfile>,
+    options: ColorSettings,
+) -> ColorInfo {
+    if !options.enabled {
+        return ColorInfo {
+            source: "색 관리 꺼짐".into(),
+            target: "모니터".into(),
+            converted: false,
+            problem: None,
+        };
+    }
     let mut problem = None;
     let mut source = None;
     if let Some(icc) = icc {
@@ -73,7 +143,24 @@ pub fn convert(img: &mut RgbaImage, icc: Option<&[u8]>, display: Option<&Display
             Err(_) => problem = Some("읽을 수 없는 ICC".into()),
         }
     }
+    // No usable embedded profile: the "untagged" setting decides.
+    let untagged = icc.is_none() || source.is_none();
+    if untagged {
+        match options.untagged {
+            Untagged::Srgb => {}
+            Untagged::DisplayP3 => source = display_p3(),
+            Untagged::AsIs => {
+                return ColorInfo {
+                    source: "프로파일 없음(변환 안 함)".into(),
+                    target: "모니터".into(),
+                    converted: false,
+                    problem,
+                };
+            }
+        }
+    }
     let source_name = match &source {
+        Some(_) if untagged => "Display P3(프로파일 없음, 설정)".into(),
         Some(p) => profile_name(p),
         None if icc.is_some() => "sRGB".into(),
         None => "sRGB(프로파일 없음)".into(),
@@ -185,6 +272,25 @@ mod tests {
         let curve = ToneCurve::new(2.2);
         let p = Profile::new_rgb(&white, &primaries, &[&curve, &curve, &curve]).unwrap();
         p.icc().unwrap()
+    }
+
+    #[test]
+    fn untagged_and_off_settings() {
+        let red = image::Rgba([255, 0, 0, 255]);
+        let opts = |enabled, untagged| ColorSettings { enabled, untagged };
+        let mut img = RgbaImage::from_pixel(1, 1, red);
+        let info = convert_with(&mut img, None, None, opts(true, Untagged::DisplayP3));
+        assert!(info.converted && info.source.starts_with("Display P3"));
+        assert_eq!(img.get_pixel(0, 0)[0], 255);
+        assert!(img.get_pixel(0, 0)[1] < 10, "P3 red clips to sRGB red: {:?}", img.get_pixel(0, 0));
+
+        let mut img = RgbaImage::from_pixel(1, 1, image::Rgba([0, 200, 0, 255]));
+        let info = convert_with(&mut img, Some(&p3_profile()), None, opts(false, Untagged::Srgb));
+        assert!(!info.converted);
+        assert_eq!(img.get_pixel(0, 0).0, [0, 200, 0, 255]);
+
+        let info = convert_with(&mut img, None, None, opts(true, Untagged::AsIs));
+        assert!(!info.converted);
     }
 
     #[test]
