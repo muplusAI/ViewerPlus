@@ -15,6 +15,8 @@
 mod display;
 mod i18n;
 mod loader;
+#[cfg(target_os = "macos")]
+mod mac_open;
 mod settings;
 mod settings_page;
 mod thumbs;
@@ -116,6 +118,8 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     static LOADER: RefCell<Option<Loader>> = const { RefCell::new(None) };
     static THUMBS: RefCell<Option<Thumbnailer>> = const { RefCell::new(None) };
+    /// The window, for events that arrive without one (files from Finder).
+    static UI: RefCell<Option<slint::Weak<AppWindow>>> = const { RefCell::new(None) };
 }
 
 struct Options {
@@ -191,18 +195,31 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     // Open the first image once the event loop runs, so that the monitor
     // profile is known before it is decoded.
+    UI.with_borrow_mut(|u| *u = Some(ui.as_weak()));
+    #[cfg(target_os = "macos")]
+    mac_open::install();
     let w = ui.as_weak();
     let file = options.file;
     slint::Timer::single_shot(Duration::ZERO, move || {
         let Some(ui) = w.upgrade() else { return };
         restore_window_position(&ui);
         check_display(&ui);
+        #[cfg(target_os = "macos")]
+        let file = file.or_else(|| mac_open::take_and_listen(open_from_os));
         if let Some(file) = &file {
             open_path(&ui, file);
         }
     });
 
     ui.run()
+}
+
+/// Opens a file handed over by the operating system while running.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn open_from_os(path: PathBuf) {
+    let Some(ui) = UI.with_borrow(|u| u.as_ref().and_then(|w| w.upgrade())) else { return };
+    open_path(&ui, &path);
+    let _ = ui.show();
 }
 
 fn connect_callbacks(ui: &AppWindow) {

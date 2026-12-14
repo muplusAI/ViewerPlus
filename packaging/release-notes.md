@@ -19,7 +19,7 @@ The beta is not code-signed yet. On Windows choose **More info → Run anyway**.
 
 ## 기본 이미지 앱으로 정하기 / Make it the default viewer
 - **Windows**: 설치 마지막 화면의 "기본 앱 설정 열기"를 켜거나, 설정 → 앱 → 기본 앱 → Viewer+.
-- **macOS**: 베타에서는 Finder에서 바로 열기(기본 앱 지정)가 아직 안 됩니다. 앱을 연 뒤 ⌘O 또는 창으로 끌어 놓기로 여세요. 다음 버전에서 고칩니다. / Not yet on macOS in the beta: open files with ⌘O or drag and drop.
+- **macOS**: 사진 파일에서 정보 가져오기(⌘I) → 다음으로 열기 → Viewer+ → 모두 변경. / Get Info (⌘I) → Open with → Viewer+ → Change All.
 
 ## 알려진 제한 / Known limits
 - 코드 서명 없음, 자동 업데이트 없음 (앱은 스스로 인터넷에 접속하지 않습니다).
