@@ -8,7 +8,11 @@ all-features = false
 [advisories]
 # RustSec vulnerability and unmaintained-crate checks.
 yanked = "deny"
-ignore = []
+ignore = [
+    # chrono is marked unmaintained (no known vulnerability). It comes in
+    # through Slint and rawler, so it stays until they move to jiff/time.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained only; transitive via slint and rawler" },
+]
 
 [licenses]
 confidence-threshold = 0.9

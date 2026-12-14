@@ -13,13 +13,17 @@ pub mod decode;
 pub mod folder;
 pub mod formats;
 pub mod heif;
+pub mod metadata;
 pub mod preview;
 pub mod pyramid;
 pub mod raw;
+pub mod strip;
+pub mod thumbnail;
 pub mod view;
 
 pub use color::DisplayProfile;
 pub use decode::{DecodeError, LoadedImage, load_image};
 pub use folder::{is_supported, sibling_images};
+pub use image;
 pub use pyramid::{Pyramid, Transform};
 pub use view::{PixelRect, RenderPlan, ViewState, Viewport};

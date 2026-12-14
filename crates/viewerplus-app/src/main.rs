@@ -15,20 +15,24 @@
 mod display;
 mod loader;
 mod settings;
+mod thumbs;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
-use slint::{ComponentHandle, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
+use slint::{ComponentHandle, Image, Model, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use viewerplus_core::anim::{AnimFrame, Player};
 use viewerplus_core::view::{self, PixelRect, Viewport};
 use viewerplus_core::{DecodeError, LoadedImage, Pyramid, Transform, ViewState, folder};
 
 use loader::{LoadResult, Loader, Outcome};
-use settings::{Settings, WindowPlacement};
+use settings::{Settings, SortKeySetting, WindowPlacement};
+use thumbs::{ThumbResult, Thumbnailer};
 
 slint::include_modules!();
 
@@ -44,6 +48,10 @@ const ANIMATION_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 const FRAME_RETRY: Duration = Duration::from_millis(8);
 /// Microsoft Store page of the HEVC Video Extensions, which Windows needs to
 /// open HEIC photos (the HEIF Image Extensions are usually preinstalled).
+/// Thumbnails kept in memory for the strip (about 64 KB each).
+const THUMB_MEMORY_ITEMS: usize = 1500;
+/// Thumbnails requested beyond each end of the visible strip.
+const THUMB_LOOKAHEAD: usize = 12;
 const HEVC_STORE_URL: &str = "ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7";
 
 #[derive(Default)]
@@ -86,11 +94,22 @@ struct State {
     anim_paused: bool,
     /// Link behind the error screen's extra button (codec download).
     error_url: Option<&'static str>,
+    /// Thumbnails made so far (`None`: could not be made).
+    thumbs: HashMap<PathBuf, Option<Image>>,
+    /// Strip scroll position, in cells from the first file.
+    strip_first: f32,
+    strip_width: f32,
+    strip_model: Option<Rc<VecModel<ThumbItem>>>,
+    /// Metadata of the current file, read when the info panel is open.
+    metadata: Option<(PathBuf, viewerplus_core::metadata::Metadata)>,
+    /// File change waiting for the confirmation dialog.
+    pending_strip: Option<(PathBuf, viewerplus_core::strip::StripMode)>,
 }
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     static LOADER: RefCell<Option<Loader>> = const { RefCell::new(None) };
+    static THUMBS: RefCell<Option<Thumbnailer>> = const { RefCell::new(None) };
 }
 
 struct Options {
@@ -120,6 +139,11 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_checker(checkerboard());
     ui.set_background_mode(settings.background.ui_index());
     ui.set_toolbar_visible(settings.toolbar_visible);
+    ui.set_panel_open(settings.panel_open);
+    let keys: Vec<slint::SharedString> =
+        viewerplus_core::folder::SortKey::ALL.iter().map(|k| k.label().into()).collect();
+    ui.set_sort_keys(Rc::new(VecModel::from(keys)).into());
+    show_sort(&ui, settings.sort, settings.sort_descending);
     if let Some(p) = settings.window {
         ui.window().set_size(slint::PhysicalSize::new(p.width.max(480), p.height.max(320)));
     }
@@ -136,6 +160,23 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = weak.upgrade_in_event_loop(move |ui| on_loaded(&ui, result));
         }))
     });
+
+    let weak = ui.as_weak();
+    let cache = directories::ProjectDirs::from("", "", "ViewerPlus").map(|d| {
+        viewerplus_core::thumbnail::ThumbCache::new(
+            d.cache_dir().join("thumbnails"),
+            viewerplus_core::thumbnail::DEFAULT_CACHE_BYTES,
+        )
+    });
+    THUMBS.with(|t| {
+        *t.borrow_mut() = Some(Thumbnailer::spawn(cache, move |result| {
+            let _ = weak.upgrade_in_event_loop(move |ui| on_thumbnail(&ui, result));
+        }))
+    });
+    let model = Rc::new(VecModel::<ThumbItem>::default());
+    ui.set_thumbs(model.clone().into());
+    ui.set_strip_visible(true);
+    STATE.with_borrow_mut(|s| s.strip_model = Some(model));
 
     connect_callbacks(&ui);
     install_window_hooks(&ui);
@@ -331,6 +372,61 @@ fn connect_callbacks(ui: &AppWindow) {
         step_frame(&ui, delta);
     });
 
+    let w = ui.as_weak();
+    ui.on_thumb_clicked(move |index| {
+        let Some(ui) = w.upgrade() else { return };
+        go_to(&ui, index.max(0) as usize);
+    });
+
+    let w = ui.as_weak();
+    ui.on_strip_scrolled(move |cells| {
+        let Some(ui) = w.upgrade() else { return };
+        STATE.with_borrow_mut(|s| s.strip_first += cells);
+        update_strip(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_strip_resized(move |width| {
+        let Some(ui) = w.upgrade() else { return };
+        STATE.with_borrow_mut(|s| s.strip_width = width);
+        center_strip(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_toggle_panel(move || {
+        let Some(ui) = w.upgrade() else { return };
+        ui.set_panel_open(!ui.get_panel_open());
+        update_panel(&ui);
+        save_settings(&ui);
+    });
+
+    ui.on_open_map(move || {
+        let url = STATE.with_borrow(|s| s.metadata.as_ref().and_then(|(_, m)| m.gps.map(|g| g.map_url())));
+        if let Some(url) = url {
+            open_url(&url);
+        }
+    });
+
+    let w = ui.as_weak();
+    ui.on_strip_requested(move |mode| {
+        let Some(ui) = w.upgrade() else { return };
+        request_strip(&ui, mode);
+    });
+
+    let w = ui.as_weak();
+    ui.on_confirm_accepted(move || {
+        let Some(ui) = w.upgrade() else { return };
+        ui.set_confirm_open(false);
+        run_strip(&ui);
+        ui.invoke_focus_viewer();
+    });
+
+    let w = ui.as_weak();
+    ui.on_sort_chosen(move |index, descending| {
+        let Some(ui) = w.upgrade() else { return };
+        change_sort(&ui, SortKeySetting::from_index(index.max(0) as usize), descending);
+    });
+
     ui.on_error_action_clicked(move || {
         if let Some(url) = STATE.with_borrow(|s| s.error_url) {
             open_url(url);
@@ -511,8 +607,12 @@ fn open_path(ui: &AppWindow, path: &Path) {
 
 fn list_in_background(ui: &AppWindow, dir: PathBuf, generation: u64) {
     let w = ui.as_weak();
+    let (key, descending) = STATE.with_borrow(|s| (s.settings.sort.to_core(), s.settings.sort_descending));
     std::thread::spawn(move || {
-        let files = folder::list_folder(&dir);
+        let mut files = folder::list_folder(&dir);
+        if key != folder::SortKey::Name || descending {
+            folder::sort_files(&mut files, key, descending);
+        }
         let _ = w.upgrade_in_event_loop(move |ui| apply_listing(&ui, generation, files));
     });
 }
@@ -541,6 +641,7 @@ fn apply_listing(ui: &AppWindow, generation: u64, files: Vec<PathBuf>) {
     if changed {
         update_info(ui, None);
         prefetch_neighbours();
+        center_strip(ui);
     }
 }
 
@@ -601,6 +702,114 @@ fn step(ui: &AppWindow, delta: isize) {
     }
 }
 
+/// Shows the `index`-th file of the folder (thumbnail click).
+fn go_to(ui: &AppWindow, index: usize) {
+    let target = STATE.with_borrow_mut(|s| {
+        if index >= s.files.len() || (index == s.index && s.current.is_some()) {
+            return None;
+        }
+        s.direction = if index < s.index { -1 } else { 1 };
+        s.index = index;
+        Some(s.files[index].clone())
+    });
+    if let Some(path) = target {
+        carry_zoom();
+        request(ui, path);
+    }
+}
+
+/// Scrolls the strip so that the current file is in the middle.
+fn center_strip(ui: &AppWindow) {
+    let cell = ui.get_strip_cell();
+    STATE.with_borrow_mut(|s| {
+        let visible = s.strip_width / cell;
+        s.strip_first = s.index as f32 + 0.5 - visible / 2.0;
+    });
+    update_strip(ui);
+}
+
+/// Rebuilds the visible strip cells and asks for missing thumbnails.
+fn update_strip(ui: &AppWindow) {
+    let cell = ui.get_strip_cell();
+    let wanted = STATE.with_borrow_mut(|s| {
+        let model = s.strip_model.clone()?;
+        let len = s.files.len();
+        if len < 2 || s.strip_width <= 0.0 {
+            model.set_vec(Vec::new());
+            ui.set_strip_visible(false);
+            return None;
+        }
+        ui.set_strip_visible(true);
+        let visible = s.strip_width / cell;
+        // Keep the strip filled: no scrolling past either end.
+        let max_first = (len as f32 - visible).max(0.0);
+        let first = if len as f32 <= visible {
+            // Few files: centre them.
+            -(visible - len as f32) / 2.0
+        } else {
+            s.strip_first.clamp(0.0, max_first)
+        };
+        s.strip_first = first;
+        let start = first.floor().max(0.0) as usize;
+        let end = ((first + visible).ceil().max(0.0) as usize + 1).min(len);
+        let items: Vec<ThumbItem> = (start..end)
+            .map(|i| {
+                let path = &s.files[i];
+                let thumb = s.thumbs.get(path);
+                ThumbItem {
+                    index: i as i32,
+                    x: (i as f32 - first) * cell,
+                    image: thumb.and_then(|t| t.clone()).unwrap_or_default(),
+                    ready: matches!(thumb, Some(Some(_))),
+                    failed: matches!(thumb, Some(None)),
+                    current: i == s.index,
+                    name: display_name(path).into(),
+                }
+            })
+            .collect();
+        // Reuse rows when the count is unchanged, to avoid re-creating items.
+        if model.row_count() == items.len() {
+            for (row, item) in items.into_iter().enumerate() {
+                model.set_row_data(row, item);
+            }
+        } else {
+            model.set_vec(items);
+        }
+        // Missing thumbnails, nearest to the middle of the strip first.
+        let middle = (first + visible / 2.0).max(0.0) as usize;
+        let from = start.saturating_sub(THUMB_LOOKAHEAD);
+        let to = (end + THUMB_LOOKAHEAD).min(len);
+        let mut todo: Vec<usize> = (from..to).filter(|i| !s.thumbs.contains_key(&s.files[*i])).collect();
+        todo.sort_by_key(|i| i.abs_diff(middle));
+        Some(todo.into_iter().map(|i| s.files[i].clone()).collect::<Vec<_>>())
+    });
+    if let Some(paths) = wanted {
+        THUMBS.with_borrow(|t| t.as_ref().map(|t| t.request(paths)));
+    }
+}
+
+fn on_thumbnail(ui: &AppWindow, result: ThumbResult) {
+    let image = result.image.map(|rgba| {
+        let (w, h) = rgba.dimensions();
+        Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba.as_raw(), w, h))
+    });
+    let shown = STATE.with_borrow_mut(|s| {
+        if s.thumbs.len() >= THUMB_MEMORY_ITEMS {
+            // Simple bound: forget everything not near the current file.
+            let keep: std::collections::HashSet<&PathBuf> =
+                s.files.iter().skip(s.index.saturating_sub(100)).take(200).collect();
+            s.thumbs.retain(|p, _| keep.contains(p));
+        }
+        s.thumbs.insert(result.path.clone(), image);
+        s.strip_model
+            .as_ref()
+            .is_some_and(|m| m.iter().any(|item| s.files.get(item.index as usize) == Some(&result.path)))
+    });
+    if shown {
+        update_strip(ui);
+    }
+}
+
 enum Jump {
     First,
     Last,
@@ -657,6 +866,7 @@ fn arrow_key(ui: &AppWindow, dx: i32, dy: i32) {
 
 /// Shows `path` now if it is cached, otherwise asks the loader for it.
 fn request(ui: &AppWindow, path: PathBuf) {
+    center_strip(ui);
     let cached = STATE.with_borrow_mut(|s| {
         s.wanted = Some(path.clone());
         s.requested_at = Some(Instant::now());
@@ -801,6 +1011,9 @@ fn show(ui: &AppWindow, img: Arc<LoadedImage>) {
     ui.set_has_image(true);
     start_animation(ui, &img);
     refresh(ui);
+    // Read again: the file may have changed since it was last shown.
+    STATE.with_borrow_mut(|s| s.metadata = None);
+    update_panel(ui);
     update_info(ui, switch_time);
     prefetch_neighbours();
 }
@@ -1001,6 +1214,7 @@ fn save_settings(ui: &AppWindow) {
             };
         }
         s.settings.toolbar_visible = ui.get_toolbar_visible();
+        s.settings.panel_open = ui.get_panel_open();
         s.settings.save();
     });
 }
@@ -1051,6 +1265,133 @@ fn transform_current(ui: &AppWindow, op: Transform) {
         }
         refresh(ui);
         update_info(ui, None);
+    }
+}
+
+/// Fills the info panel for the current file (when it is open).
+fn update_panel(ui: &AppWindow) {
+    use viewerplus_core::metadata::read_metadata;
+    if !ui.get_panel_open() {
+        return;
+    }
+    let Some(img) = STATE.with_borrow(|s| s.current.clone()) else {
+        ui.set_info_sections(Rc::new(VecModel::<InfoSection>::default()).into());
+        ui.set_has_gps(false);
+        return;
+    };
+    let meta = STATE.with_borrow(|s| s.metadata.clone()).filter(|(p, _)| *p == img.path).map(|(_, m)| m);
+    let meta = meta.unwrap_or_else(|| {
+        let m = read_metadata(&img.path);
+        STATE.with_borrow_mut(|s| s.metadata = Some((img.path.clone(), m.clone())));
+        m
+    });
+    let row = |label: &str, value: Option<String>| {
+        value.filter(|v| !v.is_empty()).map(|v| InfoRow { label: label.into(), value: v.into() })
+    };
+    let fs_meta = std::fs::metadata(&img.path).ok();
+    let modified = fs_meta.as_ref().and_then(|m| m.modified().ok()).map(|t| {
+        let local: chrono::DateTime<chrono::Local> = t.into();
+        local.format("%Y-%m-%d %H:%M:%S").to_string()
+    });
+    let folder_text = img.path.parent().map(|p| p.display().to_string());
+    let file_rows: Vec<InfoRow> = [
+        row("이름", Some(display_name(&img.path))),
+        row("폴더", folder_text),
+        row("형식", Some(img.format.clone())),
+        row("크기", Some(format!("{} × {} px", img.width(), img.height()))),
+        row("용량", Some(format_bytes(img.file_size))),
+        row("수정한 날짜", modified),
+        row("색", Some(img.color.label())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let shot_rows: Vec<InfoRow> = [
+        row("카메라", meta.camera.clone()),
+        row("렌즈", meta.lens.clone()),
+        row("초점 거리", meta.focal_length.clone()),
+        row("조리개", meta.aperture.clone()),
+        row("셔터", meta.exposure.clone()),
+        row("감도", meta.iso.clone()),
+        row("찍은 시각", meta.taken.clone()),
+        row("소프트웨어", meta.software.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut sections =
+        vec![InfoSection { title: "파일".into(), rows: Rc::new(VecModel::from(file_rows)).into() }];
+    if !shot_rows.is_empty() {
+        sections
+            .push(InfoSection { title: "촬영".into(), rows: Rc::new(VecModel::from(shot_rows)).into() });
+    }
+    ui.set_info_sections(Rc::new(VecModel::from(sections)).into());
+    match meta.gps {
+        Some(g) => {
+            let alt = g.altitude.map(|a| format!("\n고도 {a:.0} m")).unwrap_or_default();
+            ui.set_gps_text(format!("{}{alt}", g.label()).into());
+            ui.set_has_gps(true);
+        }
+        None => ui.set_has_gps(false),
+    }
+    ui.set_can_strip(viewerplus_core::strip::can_strip(&img.path) && !meta.fields.is_empty());
+}
+
+/// Asks before removing metadata from the current file (FR-META-03).
+fn request_strip(ui: &AppWindow, mode: i32) {
+    use viewerplus_core::strip::StripMode;
+    let Some(path) = STATE.with_borrow(|s| s.current.as_ref().map(|c| c.path.clone())) else { return };
+    let mode = if mode == 0 { StripMode::Location } else { StripMode::All };
+    let (title, text, button) = match mode {
+        StripMode::Location => (
+            "위치 정보를 지울까요?",
+            "이 파일에서 GPS 위치만 지우고 같은 파일에 저장합니다. 사진은 다시 압축하지 않으므로 화질은 그대로입니다. 되돌릴 수 없습니다.",
+            "위치 지우기",
+        ),
+        StripMode::All => (
+            "모든 메타데이터를 지울까요?",
+            "카메라, 촬영 정보, 위치, 프로그램 정보 등을 모두 지우고 같은 파일에 저장합니다. 색 프로파일과 사진 방향은 남깁니다. 화질은 그대로이며, 되돌릴 수 없습니다.",
+            "모두 지우기",
+        ),
+    };
+    STATE.with_borrow_mut(|s| s.pending_strip = Some((path, mode)));
+    ui.set_confirm_title(title.into());
+    ui.set_confirm_text(text.into());
+    ui.set_confirm_button(button.into());
+    ui.set_confirm_open(true);
+}
+
+fn run_strip(ui: &AppWindow) {
+    let Some((path, mode)) = STATE.with_borrow_mut(|s| s.pending_strip.take()) else { return };
+    match viewerplus_core::strip::strip_metadata(&path, mode) {
+        Ok(()) => {
+            toast(ui, "저장했습니다 / Saved");
+            STATE.with_borrow_mut(|s| s.metadata = None);
+            update_panel(ui);
+        }
+        Err(e) => toast(ui, &format!("저장하지 못했습니다: {e}")),
+    }
+}
+
+fn show_sort(ui: &AppWindow, key: SortKeySetting, descending: bool) {
+    let label = key.to_core().label();
+    ui.set_sort_label(format!("{label} {}", if descending { "↓" } else { "↑" }).into());
+    ui.set_sort_index(key.index() as i32);
+    ui.set_sort_descending(descending);
+}
+
+/// Changes the folder order and lists the folder again.
+fn change_sort(ui: &AppWindow, key: SortKeySetting, descending: bool) {
+    show_sort(ui, key, descending);
+    let relist = STATE.with_borrow_mut(|s| {
+        s.settings.sort = key;
+        s.settings.sort_descending = descending;
+        s.settings.save();
+        s.folder_generation += 1;
+        s.folder.clone().map(|d| (d, s.folder_generation))
+    });
+    if let Some((dir, generation)) = relist {
+        list_in_background(ui, dir, generation);
     }
 }
 

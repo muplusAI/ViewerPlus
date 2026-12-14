@@ -46,6 +46,7 @@ Rust(코어) + [Slint](https://slint.dev)(UI). UI 프레임워크는 2주 기술
 | K | 다음 사진에서 배율 유지 켜기/끄기 |
 | R / L (또는 ] / [) | 오른쪽 / 왼쪽으로 90° 회전 (보기 전용) |
 | H / V | 좌우 / 상하 뒤집기 (보기 전용) |
+| I | 정보 패널(카메라·촬영 정보·위치) 열기/닫기 |
 | F2 | 파일 이름 바꾸기 |
 | Tab | 도구 막대 숨기기(몰입 모드) |
 | F11 | 전체 화면 |
@@ -94,6 +95,7 @@ Rust core + [Slint](https://slint.dev) UI. The UI toolkit is confirmed after a t
 | K | Keep zoom on the next image on/off |
 | R / L (or ] / [) | Rotate right / left 90° (view only) |
 | H / V | Flip horizontal / vertical (view only) |
+| I | Show/hide the info panel (camera, exposure, location) |
 | F2 | Rename file |
 | Tab | Hide toolbars (immersive mode) |
 | F11 | Full screen |

@@ -72,6 +72,52 @@ pub struct Settings {
     /// Going past the last image wraps to the first one.
     pub wrap_around: bool,
     pub toolbar_visible: bool,
+    /// Info panel shown (I). The design keeps it closed at first.
+    pub panel_open: bool,
+    pub sort: SortKeySetting,
+    pub sort_descending: bool,
+}
+
+/// Folder sort order as stored in settings.json.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum SortKeySetting {
+    #[default]
+    Name,
+    Modified,
+    Taken,
+    Size,
+    Kind,
+}
+
+impl SortKeySetting {
+    pub fn to_core(self) -> viewerplus_core::folder::SortKey {
+        use viewerplus_core::folder::SortKey;
+        match self {
+            SortKeySetting::Name => SortKey::Name,
+            SortKeySetting::Modified => SortKey::Modified,
+            SortKeySetting::Taken => SortKey::Taken,
+            SortKeySetting::Size => SortKey::Size,
+            SortKeySetting::Kind => SortKey::Kind,
+        }
+    }
+
+    pub fn from_index(i: usize) -> Self {
+        [
+            SortKeySetting::Name,
+            SortKeySetting::Modified,
+            SortKeySetting::Taken,
+            SortKeySetting::Size,
+            SortKeySetting::Kind,
+        ]
+        .get(i)
+        .copied()
+        .unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
 }
 
 impl Default for Settings {
@@ -82,6 +128,9 @@ impl Default for Settings {
             keep_zoom: false,
             wrap_around: true,
             toolbar_visible: true,
+            panel_open: false,
+            sort: SortKeySetting::Name,
+            sort_descending: false,
         }
     }
 }
