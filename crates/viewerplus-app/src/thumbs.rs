@@ -9,9 +9,12 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use viewerplus_core::image::RgbaImage;
 use viewerplus_core::thumbnail::{ThumbCache, make_thumbnail};
+
+use crate::loader::ForegroundGate;
 
 /// Worker threads. Thumbnails share the CPU with the main decoder, so keep
 /// this small.
@@ -34,7 +37,13 @@ pub struct Thumbnailer {
 }
 
 impl Thumbnailer {
-    pub fn spawn(cache: Option<ThumbCache>, on_done: impl Fn(ThumbResult) + Send + Sync + 'static) -> Self {
+    /// Thumbnails that have to be read from the image file wait while `gate`
+    /// reports that the user is waiting for an image (slow disks).
+    pub fn spawn(
+        cache: Option<ThumbCache>,
+        gate: ForegroundGate,
+        on_done: impl Fn(ThumbResult) + Send + Sync + 'static,
+    ) -> Self {
         let queue: Arc<(Mutex<Queue>, Condvar)> = Arc::default();
         let cache = Arc::new(cache);
         let on_done = Arc::new(on_done);
@@ -55,6 +64,7 @@ impl Thumbnailer {
             let queue = queue.clone();
             let cache = cache.clone();
             let on_done = on_done.clone();
+            let gate = gate.clone();
             std::thread::Builder::new()
                 .name(format!("viewerplus-thumb-{n}"))
                 .spawn(move || {
@@ -70,6 +80,7 @@ impl Thumbnailer {
                             p
                         };
                         let image = cache.as_ref().as_ref().and_then(|c| c.get(&path)).or_else(|| {
+                            gate.wait_idle(Duration::from_secs(5));
                             let made = make_thumbnail(&path).ok()?;
                             if let Some(c) = cache.as_ref() {
                                 c.put(&path, &made);
