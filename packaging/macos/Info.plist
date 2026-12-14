@@ -32,6 +32,31 @@
     <string>public.app-category.photography</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <!-- "Open With" and Finder double-click (handled in src/mac_open.rs).
+         Alternate: offered, but never takes over the user's default app. -->
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Image</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.image</string>
+                <string>public.camera-raw-image</string>
+                <string>public.heic</string>
+                <string>public.heif</string>
+                <string>public.avif</string>
+                <string>public.jpeg-xl</string>
+                <string>org.webmproject.webp</string>
+                <string>public.svg-image</string>
+                <string>com.adobe.raw-image</string>
+            </array>
+        </dict>
+    </array>
     <key>NSHumanReadableCopyright</key>
     <string>GPL-3.0-or-later, ViewerPlus contributors</string>
 </dict>
