@@ -80,8 +80,8 @@ struct State {
     carried_zoom: Option<f32>,
     toast_timer: Option<slint::Timer>,
     /// Set while a quick preview stands in for `current`: (path, how many
-    /// times larger the full image is).
-    preview_of: Option<(PathBuf, f32)>,
+    /// times larger the full image is, if known).
+    preview_of: Option<(PathBuf, Option<f32>)>,
     /// Folder being shown, and a counter so stale listings are ignored.
     folder: Option<PathBuf>,
     folder_generation: u64,
@@ -155,20 +155,20 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let weak = ui.as_weak();
-    LOADER.with(|l| {
-        *l.borrow_mut() = Some(Loader::spawn(move |result| {
-            let weak = weak.clone();
-            // Hand the decoded image back to the UI thread.
-            let _ = weak.upgrade_in_event_loop(move |ui| on_loaded(&ui, result));
-        }))
+    let loader = Loader::spawn(move |result| {
+        let weak = weak.clone();
+        // Hand the decoded image back to the UI thread.
+        let _ = weak.upgrade_in_event_loop(move |ui| on_loaded(&ui, result));
     });
+    let gate = loader.gate();
+    LOADER.with(|l| *l.borrow_mut() = Some(loader));
 
     let weak = ui.as_weak();
     let cache = thumbnail_dir().map(|d| {
         viewerplus_core::thumbnail::ThumbCache::new(d, viewerplus_core::thumbnail::DEFAULT_CACHE_BYTES)
     });
     THUMBS.with(|t| {
-        *t.borrow_mut() = Some(Thumbnailer::spawn(cache, move |result| {
+        *t.borrow_mut() = Some(Thumbnailer::spawn(cache, gate, move |result| {
             let _ = weak.upgrade_in_event_loop(move |ui| on_thumbnail(&ui, result));
         }))
     });
@@ -951,6 +951,10 @@ fn request(ui: &AppWindow, path: PathBuf) {
         Some(img) => show(ui, img),
         None => {
             ui.set_loading(!ui.get_has_image());
+            // Answer the click right away: the old picture stays, dimmed,
+            // under a "opening <name>" badge until something new arrives.
+            ui.set_opening_name(display_name(&path).into());
+            ui.set_opening_dim(ui.get_has_image());
             LOADER.with_borrow(|l| l.as_ref().map(|l| l.load_now(path.clone())));
             start_slow_timer(ui, path);
         }
@@ -1000,6 +1004,8 @@ fn on_loaded(ui: &AppWindow, result: LoadResult) {
             if wanted.as_deref() == Some(result.path.as_path()) {
                 ui.set_loading(false);
                 ui.set_loading_slow(false);
+                ui.set_opening_name("".into());
+                ui.set_opening_dim(false);
                 ui.set_has_image(false);
                 ui.set_file_name(display_name(&result.path).into());
                 ui.set_error_file(result.path.display().to_string().into());
@@ -1022,7 +1028,7 @@ fn on_loaded(ui: &AppWindow, result: LoadResult) {
 
 /// Shows a quick low-resolution preview until the full image arrives.
 fn show_preview(ui: &AppWindow, path: &Path, preview: viewerplus_core::preview::Preview) {
-    let scale = preview.full_size.0 as f32 / preview.pyramid.width().max(1) as f32;
+    let scale = preview.full_size.map(|(w, _)| w as f32 / preview.pyramid.width().max(1) as f32);
     let img = Arc::new(LoadedImage {
         path: path.to_path_buf(),
         format: i18n::t("Preview · opening the original…").into(),
@@ -1034,22 +1040,27 @@ fn show_preview(ui: &AppWindow, path: &Path, preview: viewerplus_core::preview::
         animated: false,
         transforms: Vec::new(),
     });
-    let requested_at = STATE.with_borrow(|s| s.requested_at);
+    let (requested_at, carried_zoom) = STATE.with_borrow_mut(|s| {
+        // Without the full size the zoom cannot be carried over from the
+        // preview, so keep it for the full image instead.
+        (s.requested_at, if scale.is_none() { s.carried_zoom.take() } else { None })
+    });
     show(ui, img);
     STATE.with_borrow_mut(|s| {
         s.preview_of = Some((path.to_path_buf(), scale));
         // Keep timing the switch until the real image is on screen.
         s.requested_at = requested_at;
+        if carried_zoom.is_some() {
+            s.carried_zoom = carried_zoom;
+        }
     });
-    ui.set_info_text(
-        format!(
-            "{} × {} · {}",
-            preview.full_size.0,
-            preview.full_size.1,
-            i18n::t("Preview · opening the original…")
-        )
-        .into(),
-    );
+    // The badge stays up, undimmed, until the full image replaces the preview.
+    ui.set_opening_name(display_name(path).into());
+    let info = match preview.full_size {
+        Some((w, h)) => format!("{w} × {h} · {}", i18n::t("Preview · opening the original…")),
+        None => i18n::t("Preview · opening the original…").to_string(),
+    };
+    ui.set_info_text(info.into());
 }
 
 fn show(ui: &AppWindow, img: Arc<LoadedImage>) {
@@ -1057,7 +1068,7 @@ fn show(ui: &AppWindow, img: Arc<LoadedImage>) {
         // Replacing a preview of the same file: keep what the user did with
         // it, scaled to full-image coordinates.
         let from_preview = match s.preview_of.take() {
-            Some((path, k)) if path == img.path && !s.fit_mode => {
+            Some((path, Some(k))) if path == img.path && !s.fit_mode => {
                 s.view.map(|v| ViewState { zoom: v.zoom / k, cx: v.cx * k, cy: v.cy * k })
             }
             _ => None,
@@ -1091,8 +1102,10 @@ fn show(ui: &AppWindow, img: Arc<LoadedImage>) {
         s.requested_at.take().map(|t| t.elapsed())
     });
     ui.set_loading(false);
+    ui.set_opening_dim(false);
     if STATE.with_borrow(|s| s.preview_of.is_none()) {
         ui.set_loading_slow(false);
+        ui.set_opening_name("".into());
     }
     ui.set_error_text("".into());
     ui.set_error_action("".into());

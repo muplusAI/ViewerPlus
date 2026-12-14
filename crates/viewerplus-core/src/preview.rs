@@ -21,15 +21,26 @@ pub const PREVIEW_MIN_PIXELS: u64 = 24_000_000;
 /// Preview long side, roughly a full-screen image.
 const PREVIEW_TARGET: u32 = 2048;
 
+/// RAW previews smaller than this (long side) are not worth showing.
+const RAW_PREVIEW_MIN: u32 = 640;
+
 /// A preview and how much smaller it is than the full image.
 pub struct Preview {
     pub pyramid: Pyramid,
-    /// Full image size (after orientation).
-    pub full_size: (u32, u32),
+    /// Full image size (after orientation), when known without decoding it.
+    pub full_size: Option<(u32, u32)>,
 }
 
-/// Returns a quick preview for large baseline JPEGs, or `None`.
+/// Returns a quick preview for large baseline JPEGs and for RAW files with an
+/// embedded preview, or `None`.
 pub fn quick_preview(path: &Path, display: Option<&DisplayProfile>) -> Option<Preview> {
+    if crate::raw::is_raw(path) {
+        // RAW files can take seconds (developing, or a slow disk): show the
+        // camera's embedded preview meanwhile. Embedded previews are sRGB.
+        let mut rgba = crate::raw::raw_preview(path, RAW_PREVIEW_MIN)?.into_rgba8();
+        color::convert(&mut rgba, None, display);
+        return Some(Preview { pyramid: Pyramid::build(rgba), full_size: None });
+    }
     let file = std::fs::File::open(path).ok()?;
     let mut decoder = jpeg_decoder::Decoder::new(BufReader::new(file));
     decoder.read_info().ok()?;
@@ -57,7 +68,7 @@ pub fn quick_preview(path: &Path, display: Option<&DisplayProfile>) -> Option<Pr
     }
     let mut rgba = image.into_rgba8();
     color::convert(&mut rgba, icc.as_deref(), display);
-    Some(Preview { pyramid: Pyramid::build(rgba), full_size })
+    Some(Preview { pyramid: Pyramid::build(rgba), full_size: Some(full_size) })
 }
 
 #[cfg(test)]
@@ -80,7 +91,7 @@ mod tests {
         let preview = quick_preview(&path, None);
         let _ = std::fs::remove_file(&path);
         let preview = preview.expect("25.6 MP JPEG should get a preview");
-        assert_eq!(preview.full_size, (8000, 3200));
+        assert_eq!(preview.full_size, Some((8000, 3200)));
         let (pw, ph) = preview.pyramid.level_sizes()[0];
         assert!((1000..=4000).contains(&pw), "preview width {pw}");
         assert!((pw as f32 / ph as f32 - 2.5).abs() < 0.05);

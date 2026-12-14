@@ -2,7 +2,7 @@
 // Copyright (C) 2026 ViewerPlus contributors
 
 // Spike UI for 뷰어+ / Viewer+.
-import { LineEdit, Button, Palette } from "std-widgets.slint";
+import { LineEdit, Button, Palette, Spinner } from "std-widgets.slint";
 export { Palette }
 
 // Colours follow the confirmed mockup (시안/확정시안.html, dark theme).
@@ -209,6 +209,10 @@ export component AppWindow inherits Window {
     // The requested image has been decoding for over 10 seconds (NFR-SEC-02).
     in property <bool> loading-slow;
     in property <bool> loading;
+    // File being opened while the previous picture (or a quick preview)
+    // is still on screen; dim that picture when it is the old file.
+    in property <string> opening-name;
+    in property <bool> opening-dim;
     in property <bool> is-maximized;
     in property <bool> mac-style;
     in-out property <bool> toolbar-visible: true;
@@ -756,6 +760,35 @@ export component AppWindow inherits Window {
                             if root.error-action != "": Button { text: root.error-action; clicked => { root.error-action-clicked(); } }
                             Button { text: @tr("Open another file"); clicked => { root.open-file(); } }
                             if root.can-page: Button { text: @tr("Next file →"); primary: true; clicked => { root.next-image(); } }
+                        }
+                    }
+                }
+
+                if root.has-image && root.opening-dim: Rectangle {
+                    background: #00000070;
+                }
+
+                if root.has-image && root.opening-name != "": Rectangle {
+                    y: 16px;
+                    height: 32px;
+                    width: min(opening-row.preferred-width + 24px, canvas.width - 32px);
+                    border-radius: 16px;
+                    background: #000000c8;
+                    opening-row := HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        Spinner {
+                            indeterminate: true;
+                            width: 16px;
+                            height: 16px;
+                            y: 8px;
+                        }
+                        Text {
+                            text: @tr("Opening… {}", root.opening-name);
+                            color: white;
+                            vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
                 }
