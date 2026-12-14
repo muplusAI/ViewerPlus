@@ -108,6 +108,8 @@ struct State {
     settings_query: String,
     /// File change waiting for the confirmation dialog.
     pending_strip: Option<(PathBuf, viewerplus_core::strip::StripMode)>,
+    /// File waiting for "Move to trash" to be confirmed.
+    pending_delete: Option<PathBuf>,
 }
 
 thread_local! {
@@ -486,8 +488,17 @@ fn connect_callbacks(ui: &AppWindow) {
     ui.on_confirm_accepted(move || {
         let Some(ui) = w.upgrade() else { return };
         ui.set_confirm_open(false);
-        run_strip(&ui);
+        match STATE.with_borrow_mut(|s| s.pending_delete.take()) {
+            Some(path) => trash_current(&ui, &path),
+            None => run_strip(&ui),
+        }
         ui.invoke_focus_viewer();
+    });
+
+    let w = ui.as_weak();
+    ui.on_file_action(move |action| {
+        let Some(ui) = w.upgrade() else { return };
+        file_action(&ui, action);
     });
 
     let w = ui.as_weak();
@@ -1111,6 +1122,7 @@ fn show(ui: &AppWindow, img: Arc<LoadedImage>) {
     ui.set_error_action("".into());
     ui.set_file_name(display_name(&img.path).into());
     ui.set_has_image(true);
+    ui.set_has_rotation(!viewerplus_core::fileops::is_identity(&img.transforms));
     start_animation(ui, &img);
     refresh(ui);
     // Read again: the file may have changed since it was last shown.
@@ -1368,6 +1380,10 @@ fn transform_current(ui: &AppWindow, op: Transform) {
         }
         refresh(ui);
         update_info(ui, None);
+        let rotated = STATE.with_borrow(|s| {
+            s.current.as_ref().is_some_and(|c| !viewerplus_core::fileops::is_identity(&c.transforms))
+        });
+        ui.set_has_rotation(rotated);
     }
 }
 
@@ -1813,6 +1829,184 @@ fn rename_current(new_name: &str) -> Result<(), String> {
         }
         Ok(())
     })
+}
+
+/// The File menu and its shortcuts (M5), by the index in `file-actions` (app.slint).
+fn file_action(ui: &AppWindow, action: i32) {
+    let Some(current) = STATE.with_borrow(|s| s.current.clone()) else { return };
+    let path = current.path.clone();
+    match action {
+        0 => save_rotation(ui, &current),
+        1 | 2 => {
+            let start = STATE.with_borrow(|s| s.settings.last_target_folder.clone());
+            let mut dialog = rfd::FileDialog::new().set_title(i18n::t(if action == 1 {
+                "Copy to folder…"
+            } else {
+                "Move to folder…"
+            }));
+            if let Some(dir) = start.filter(|d| d.is_dir()) {
+                dialog = dialog.set_directory(dir);
+            }
+            let Some(dir) = dialog.pick_folder() else { return };
+            STATE.with_borrow_mut(|s| {
+                s.settings.last_target_folder = Some(dir.clone());
+                s.settings.save();
+            });
+            if action == 1 {
+                match viewerplus_core::fileops::copy_to(&path, &dir) {
+                    Ok(dest) => toast(
+                        ui,
+                        &i18n::tf(
+                            "Copied to {folder}",
+                            &[("folder", &dest.parent().unwrap_or(&dir).display())],
+                        ),
+                    ),
+                    Err(e) => toast(ui, &i18n::tf("Could not copy: {error}", &[("error", &e)])),
+                }
+            } else if folder::folder_of(&path) == dir {
+                toast(ui, i18n::t("The file is already in that folder"));
+            } else {
+                match viewerplus_core::fileops::move_to(&path, &dir) {
+                    Ok(_) => {
+                        remove_current_from_list(ui, &path);
+                        toast(ui, &i18n::tf("Moved to {folder}", &[("folder", &dir.display())]));
+                    }
+                    Err(e) => toast(ui, &i18n::tf("Could not move: {error}", &[("error", &e)])),
+                }
+            }
+        }
+        3 => {
+            STATE.with_borrow_mut(|s| s.pending_delete = Some(path.clone()));
+            ui.set_confirm_title(i18n::t("Move to trash?").into());
+            ui.set_confirm_text(
+                i18n::tf(
+                    "{name} goes to the trash (Recycle Bin). You can restore it from there.",
+                    &[("name", &display_name(&path))],
+                )
+                .into(),
+            );
+            ui.set_confirm_button(i18n::t("Move to trash").into());
+            ui.set_confirm_open(true);
+        }
+        4 => reveal_in_folder(&path),
+        5 => {
+            let img = current.pyramid.level(0);
+            let data = arboard::ImageData {
+                width: img.width() as usize,
+                height: img.height() as usize,
+                bytes: std::borrow::Cow::Borrowed(img.as_raw()),
+            };
+            match arboard::Clipboard::new().and_then(|mut c| c.set_image(data)) {
+                Ok(()) => toast(ui, i18n::t("Image copied")),
+                Err(e) => toast(ui, &i18n::tf("Could not copy: {error}", &[("error", &e)])),
+            }
+        }
+        6 => match arboard::Clipboard::new().and_then(|mut c| c.set_text(path.display().to_string())) {
+            Ok(()) => toast(ui, i18n::t("File path copied")),
+            Err(e) => toast(ui, &i18n::tf("Could not copy: {error}", &[("error", &e)])),
+        },
+        _ => {}
+    }
+}
+
+/// Writes the view rotation into the file (FR-EDIT-02).
+fn save_rotation(ui: &AppWindow, current: &Arc<LoadedImage>) {
+    use viewerplus_core::fileops::{RotateSave, is_identity, save_rotation as save};
+    if is_identity(&current.transforms) {
+        toast(ui, i18n::t("Rotate with R or L first, then save"));
+        return;
+    }
+    match save(&current.path, &current.transforms) {
+        Ok(kind) => {
+            // The pixels on screen already show the result; only forget the pending turns.
+            STATE.with_borrow_mut(|s| {
+                let mut img = (**current).clone();
+                img.transforms.clear();
+                img.file_size = std::fs::metadata(&img.path).map_or(img.file_size, |m| m.len());
+                let img = Arc::new(img);
+                s.cache.retain(|c| c.path != img.path);
+                s.cache.push(img.clone());
+                s.current = Some(img);
+                s.metadata = None;
+            });
+            ui.set_has_rotation(false);
+            update_info(ui, None);
+            update_panel(ui);
+            toast(
+                ui,
+                i18n::t(match kind {
+                    RotateSave::JpegLossless => "Rotation saved (lossless)",
+                    RotateSave::Reencoded => "Rotation saved",
+                }),
+            );
+        }
+        Err(e) if e == "animated" => toast(ui, i18n::t("Rotating animations cannot be saved yet")),
+        Err(e) if e.starts_with("unsupported:") => toast(
+            ui,
+            &i18n::tf(
+                "Saving a rotation is not supported for {format} yet. The view stays rotated.",
+                &[("format", &e["unsupported:".len()..].to_string())],
+            ),
+        ),
+        Err(e) => toast(ui, &i18n::tf("Could not save: {error}", &[("error", &i18n::localize(&e))])),
+    }
+}
+
+fn trash_current(ui: &AppWindow, path: &Path) {
+    match trash::delete(path) {
+        Ok(()) => {
+            remove_current_from_list(ui, path);
+            toast(ui, i18n::t("Moved to the trash"));
+        }
+        Err(e) => toast(ui, &i18n::tf("Could not move to the trash: {error}", &[("error", &e)])),
+    }
+}
+
+/// Drops a file that left the folder and shows its neighbour, or the start screen.
+fn remove_current_from_list(ui: &AppWindow, path: &Path) {
+    let next = STATE.with_borrow_mut(|s| {
+        s.cache.retain(|c| c.path != path);
+        if let Some(i) = s.files.iter().position(|f| f == path) {
+            s.files.remove(i);
+            if s.index > i || s.index >= s.files.len() {
+                s.index = s.index.saturating_sub(1);
+            }
+        }
+        s.current = None;
+        s.metadata = None;
+        s.files.get(s.index).cloned()
+    });
+    match next {
+        Some(next) => request(ui, next),
+        None => {
+            stop_animation(ui);
+            ui.set_has_image(false);
+            ui.set_has_rotation(false);
+            ui.set_file_name("".into());
+            ui.set_info_text("".into());
+            ui.set_zoom_text("".into());
+            ui.set_position_text("".into());
+            ui.set_can_page(false);
+        }
+    }
+    update_strip(ui);
+}
+
+/// Opens the system file manager with the file selected where possible.
+fn reveal_in_folder(path: &Path) {
+    #[cfg(windows)]
+    let result = {
+        use std::os::windows::process::CommandExt;
+        // explorer needs "/select," and the path as one raw argument.
+        std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg("-R").arg(path).spawn();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(folder::folder_of(path)).spawn();
+    if let Err(e) = result {
+        eprintln!("show in folder: {e}");
+    }
 }
 
 fn all_extensions() -> Vec<&'static str> {

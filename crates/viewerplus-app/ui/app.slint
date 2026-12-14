@@ -268,6 +268,19 @@ export component AppWindow inherits Window {
     in property <string> confirm-text;
     in property <string> confirm-button;
     callback confirm-accepted();
+    // File menu (M5): what file-action(i) does is listed in main.rs.
+    in property <bool> has-rotation;
+    callback file-action(int);
+    property <[{label: string, keys: string}]> file-actions: [
+        { label: @tr("Save rotation"), keys: "Ctrl+S" },
+        { label: @tr("Copy to folder…"), keys: "F8" },
+        { label: @tr("Move to folder…"), keys: "F7" },
+        { label: @tr("Move to trash"), keys: "Delete" },
+        { label: @tr("Show in folder"), keys: "Ctrl+E" },
+        { label: @tr("Copy image"), keys: "Ctrl+C" },
+        { label: @tr("Copy file path"), keys: "Ctrl+Shift+C" },
+    ];
+
     // Sort menu (FR-NAV-02).
     in property <string> sort-label;
     in property <[string]> sort-keys;
@@ -309,7 +322,17 @@ export component AppWindow inherits Window {
             }
             if root.confirm-open {
                 if event.text == Key.Escape { root.confirm-open = false; }
+                if event.text == Key.Return { root.confirm-accepted(); }
                 return accept;
+            }
+            if root.has-image && !root.rename-open {
+                if event.modifiers.control && (event.text == "s" || event.text == "S") { root.file-action(0); return accept; }
+                if event.text == Key.F8 { root.file-action(1); return accept; }
+                if event.text == Key.F7 { root.file-action(2); return accept; }
+                if event.text == Key.Delete { root.file-action(3); return accept; }
+                if event.modifiers.control && (event.text == "e" || event.text == "E") { root.file-action(4); return accept; }
+                if event.modifiers.control && event.modifiers.shift && (event.text == "c" || event.text == "C") { root.file-action(6); return accept; }
+                if event.modifiers.control && (event.text == "c" || event.text == "C") { root.file-action(5); return accept; }
             }
             if event.modifiers.control && (event.text == "o" || event.text == "O") {
                 root.open-file();
@@ -485,6 +508,52 @@ export component AppWindow inherits Window {
                             button-width: 112px;
                             y: 6px;
                             clicked => { sort-popup.show(); }
+                        }
+                        BarButton {
+                            text: @tr("File");
+                            tooltip: @tr("File actions");
+                            y: 6px;
+                            clicked => { file-popup.show(); }
+                        }
+                        file-popup := PopupWindow {
+                            x: 260px;
+                            y: 38px;
+                            width: 280px;
+                            Rectangle {
+                                background: Theme.bar;
+                                border-radius: 6px;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    for action[i] in root.file-actions: Rectangle {
+                                        property <bool> usable: i != 0 || root.has-rotation;
+                                        height: 28px;
+                                        border-radius: 4px;
+                                        background: usable && act-touch.has-hover ? Theme.hover : transparent;
+                                        Text {
+                                            x: 10px;
+                                            text: action.label;
+                                            color: usable ? Theme.fg : Theme.muted;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            x: parent.width - self.width - 10px;
+                                            text: action.keys;
+                                            color: Theme.muted;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                        }
+                                        act-touch := TouchArea {
+                                            enabled: usable;
+                                            accessible-role: button;
+                                            accessible-label: action.label;
+                                            accessible-action-default => { root.file-action(i); }
+                                            clicked => { root.file-action(i); }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         sort-popup := PopupWindow {
                             x: 140px;

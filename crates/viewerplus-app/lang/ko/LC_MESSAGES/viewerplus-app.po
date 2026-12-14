@@ -154,8 +154,6 @@ msgstr "기본은 다크입니다"
 msgid "Enter a name"
 msgstr "이름을 입력하세요"
 
-msgid "File"
-msgstr "파일"
 
 msgid "Follow system"
 msgstr "시스템 따르기"
@@ -543,3 +541,89 @@ msgstr "무료 오픈소스 · 스스로 인터넷에 접속하지 않음"
 
 msgid "Opening… {}"
 msgstr "여는 중… {}"
+
+# --- Bundle 5: file actions ---
+
+msgid "Save rotation"
+msgstr "회전 저장"
+
+msgid "Copy to folder…"
+msgstr "다른 폴더로 복사…"
+
+msgid "Move to folder…"
+msgstr "다른 폴더로 이동…"
+
+msgid "Move to trash"
+msgstr "휴지통으로 보내기"
+
+msgid "Show in folder"
+msgstr "폴더에서 보기"
+
+msgid "Copy image"
+msgstr "이미지 복사"
+
+msgid "Copy file path"
+msgstr "파일 경로 복사"
+
+msgid "File"
+msgstr "파일"
+
+msgid "File actions"
+msgstr "파일 작업"
+
+msgid "Copied to {folder}"
+msgstr "{folder}에 복사했습니다"
+
+msgid "Could not copy: {error}"
+msgstr "복사하지 못했습니다: {error}"
+
+msgid "The file is already in that folder"
+msgstr "이미 그 폴더에 있는 파일입니다"
+
+msgid "Moved to {folder}"
+msgstr "{folder}로 옮겼습니다"
+
+msgid "Could not move: {error}"
+msgstr "옮기지 못했습니다: {error}"
+
+msgid "Move to trash?"
+msgstr "휴지통으로 보낼까요?"
+
+msgid "{name} goes to the trash (Recycle Bin). You can restore it from there."
+msgstr "{name} 파일을 휴지통으로 보냅니다. 휴지통에서 되살릴 수 있습니다."
+
+msgid "Image copied"
+msgstr "이미지를 복사했습니다"
+
+msgid "File path copied"
+msgstr "파일 경로를 복사했습니다"
+
+msgid "Rotate with R or L first, then save"
+msgstr "먼저 R 또는 L로 돌린 뒤 저장하세요"
+
+msgid "Rotation saved (lossless)"
+msgstr "회전을 저장했습니다 (화질 손실 없음)"
+
+msgid "Rotation saved"
+msgstr "회전을 저장했습니다"
+
+msgid "Rotating animations cannot be saved yet"
+msgstr "움직이는 이미지의 회전은 아직 저장할 수 없습니다"
+
+msgid "Saving a rotation is not supported for {format} yet. The view stays rotated."
+msgstr "{format}은(는) 아직 회전 저장을 지원하지 않습니다. 화면에서만 돌아가 있습니다."
+
+msgid "Moved to the trash"
+msgstr "휴지통으로 보냈습니다"
+
+msgid "Could not move to the trash: {error}"
+msgstr "휴지통으로 보내지 못했습니다: {error}"
+
+msgid "Save rotation · copy · move"
+msgstr "회전 저장 · 복사 · 이동"
+
+msgid "Trash · show in folder"
+msgstr "휴지통 · 폴더에서 보기"
+
+msgid "Copy image · copy path"
+msgstr "이미지 복사 · 경로 복사"

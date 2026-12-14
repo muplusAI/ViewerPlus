@@ -221,7 +221,7 @@ fn clear_gps(tiff_data: &mut [u8]) {
 }
 
 /// A minimal EXIF APP1 segment holding only the orientation.
-fn orientation_app1(orientation: u16) -> Vec<u8> {
+pub(crate) fn orientation_app1(orientation: u16) -> Vec<u8> {
     let mut tiff = b"MM\0\x2a\0\0\0\x08".to_vec();
     tiff.extend_from_slice(&1u16.to_be_bytes()); // one entry
     tiff.extend_from_slice(&0x0112u16.to_be_bytes());
