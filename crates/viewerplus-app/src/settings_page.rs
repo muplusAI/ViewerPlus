@@ -162,7 +162,7 @@ pub fn all_cards(s: &Settings, page: &PageInfo) -> Vec<Card> {
         ("Ctrl+O · Drag and drop", "Open"),
         ("← → · PageUp/PageDown · Space", "Previous / next image"),
         ("Home / End", "First / last image"),
-        ("Ctrl+0 / Ctrl+1 / + −", "Fit / 100% / zoom in·out"),
+        ("Ctrl+0 / Ctrl+1 / + -", "Fit / 100% / zoom in·out"),
         ("R / L · H / V", "Rotate · flip (view only)"),
         ("Space · , .", "Animations: play·pause · step frames"),
         ("I · F · Tab(T)", "Info panel · thumbnail strip · toolbar"),
